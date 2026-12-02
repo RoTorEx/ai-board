@@ -2,12 +2,15 @@
 
 Open today's decisions, then a project, then one item and its evidence. AI Board runs offline with Python 3.9 or later, SQLite and the system time-zone database.
 
+**Alex** can use the board without flags. Select an exported `.txt` in Finder and press Space for Quick Look. In a terminal, run `ai-board` for today's view, `ai-board <project>` for a project, or `ai-board add "thought"` to capture an idea. Ask an agent for updates in your own words.
+
+**Agents** carry out those requests with `add`, `set`, `done`, `archive` and `export`. Supply the structured flags yourself, including `--actor`, `--evidence`, `--next`, `--ref` and `--brief-path`. Give Alex the updated item or Quick Look file.
+
+## Installation
+
 ```sh
 make check
 make install-local
-ai-board
-ai-board tracker
-ai-board show F-136
 ```
 
 The installer builds one executable at `~/.toolbelt/ai-board/bin/ai-board`. The usual Toolbelt PATH picks it up in a new interactive shell. A small launcher in `~/.local/bin` resolves the same executable for existing client shells. A custom installation prefix leaves that launcher with its normal installation.
@@ -15,6 +18,7 @@ The installer builds one executable at `~/.toolbelt/ai-board/bin/ai-board`. The 
 ## Work and handoff
 
 ```sh
+export AI_BOARD_ACTOR=Opus
 ai-board add "Home layers" --id F-136 --project tracker --owner Opus --status ready \
   --ref EX-136 --brief-path ~/Desktop/original-brief.md --target "iPhone 13 mini"
 ai-board next --project tracker --owner Opus
