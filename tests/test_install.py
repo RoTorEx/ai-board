@@ -18,7 +18,7 @@ class InstallationTests(unittest.TestCase):
             result = subprocess.run(["ai-board", "--db", str(db)], cwd=root, text=True, capture_output=True,
                                     env=dict(os.environ, PATH=str(launcher.parent) + os.pathsep + os.defpath))
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("NEEDS ALEX", result.stdout)
+            self.assertIn("NEEDS USER", result.stdout)
             install(package, launcher)
             self.assertFalse(launcher.is_symlink())
             launcher.write_text("foreign command")

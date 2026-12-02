@@ -2,9 +2,9 @@
 
 Open today's decisions, then a project, then one item and its evidence. AI Board runs offline with Python 3.9 or later, SQLite and the system time-zone database.
 
-**Alex** can use the board without flags. Select an exported `.txt` in Finder and press Space for Quick Look. In a terminal, run `ai-board` for today's view, `ai-board <project>` for a project, or `ai-board add "thought"` to capture an idea. Ask an agent for updates in your own words.
+Use the board without flags. Select an exported `.txt` in Finder and press Space for Quick Look. In a terminal, run `ai-board` for today's view, `ai-board <project>` for a project, or `ai-board add "thought"` to capture an idea. Ask an agent for updates in your own words.
 
-**Agents** carry out those requests with `add`, `set`, `done`, `archive` and `export`. Supply the structured flags yourself, including `--actor`, `--evidence`, `--next`, `--ref` and `--brief-path`. Give Alex the updated item or Quick Look file.
+**Agents** carry out those requests with `add`, `set`, `done`, `archive` and `export`. Supply the structured flags yourself, including `--actor`, `--evidence`, `--next`, `--ref` and `--brief-path`. Give the user the updated item or Quick Look file.
 
 ## Installation
 
@@ -13,7 +13,7 @@ make check
 make install-local
 ```
 
-The default executable is `~/.ai-board/bin/ai-board`. Use `python3 install.py --dir PATH` or `AI_BOARD_INSTALL_DIR` to choose another root. An explicit directory takes precedence. Alex's existing installation uses `python3 install.py --toolbelt`, which also maintains its launcher under `~/.local/bin`. The SQLite board has its own data location.
+The default executable is `~/.ai-board/bin/ai-board`. Use `python3 install.py --dir PATH` or `AI_BOARD_INSTALL_DIR` to choose another root. An explicit directory takes precedence. Use `python3 install.py --toolbelt` to install in Toolbelt and maintain a launcher under `~/.local/bin`. The SQLite board has its own data location.
 
 `ai-board -V`, `--version` and `version` report the zipapp version. This unreleased checkout uses `0.0.0+local`. `ai-board update` follows a marked installation or the existing Toolbelt path. Override the destination with `AI_BOARD_HOME` or `update --dir PATH`. The installer records a GitHub origin when available. `AI_BOARD_RELEASE_REPO=OWNER/REPO` can select an explicit source. The updater expects `ai-board.pyz` and `ai-board.pyz.sha256` on a stable GitHub release and checks the downloaded version before replacement.
 
@@ -30,13 +30,13 @@ ai-board done G-1 --verified --evidence "Edit controls exercised on the candidat
 ai-board log --since 1h --project tracker
 ```
 
-`add` accepts a positional title or `--title`. New items default to project `inbox`, level `feature`, status `planned`, priority 2 and owner Alex. Without `--id`, each writer reserves the next `B-01`, `B-02`, … inside its transaction. `--actor` or `AI_BOARD_ACTOR` names the person or client performing a write. `--owner` names the person or client responsible for the work.
+`add` accepts a positional title or `--title`. New items default to project `inbox`, level `feature`, status `planned`, priority 2 and owner `user`. Without `--id`, each writer reserves the next `B-01`, `B-02`, … inside its transaction. `--actor` or `AI_BOARD_ACTOR` names the person or client performing a write and defaults to `user`. `--owner` names the person or client responsible for the work.
 
 `set` accepts the same item fields. Repeat `--evidence` or `--next` to append notes. `--clear-next --next "..."` replaces the current steps while retaining the event history. Clear optional metadata with an empty value, for example `--parent ''`. Use `done` for a delivered result and `done --verified` for acceptance on the named target and candidate. Reopening an item via `set --status recheck` clears its completion time. Each project owns its acceptance criteria.
 
 ## Views
 
-- `ai-board` shows up to five items needing Alex, a pulse for every active project and three footer counts. `--all` opens the full attention list. Blocked, to-agree and waiting items qualify under any owner. Alex's ready, in-progress and recheck items also qualify.
+- `ai-board` shows up to five items needing user attention, a pulse for every active project and three footer counts. `--all` opens the full attention list. Blocked, to-agree and waiting items qualify under any owner. Ready, in-progress and recheck items assigned to `user` also qualify. Existing databases continue to recognize their original default owner for attention and agent counts. Saved owners and event history retain their original labels.
 - `ai-board PROJECT` or `ai-board list --project PROJECT --zoom features` shows features and standalone tasks. Child tasks appear on their parent's detail view. A project's name can match a command when passed with `--project`.
 - `ai-board show ID` includes the owner, reference, brief path, session tag, target, timestamps, children and eight latest events. Archived items can still be opened by ID.
 - `ai-board business` or `ai-board --zoom business` shows business initiatives. A business item may span features in different projects. Each child task belongs to its feature's project.
@@ -45,7 +45,7 @@ ai-board log --since 1h --project tracker
 
 Rows sort by status, priority (1 first), and ID. A parent counts its directly completed or verified children, including archived children. A leaf counts evidence out of all evidence and next notes. Override a leaf's counts with `--milestones 2/3`, or return to `--milestones auto`.
 
-The pulse counts completed leaf items out of the project's leaf items. Archived completions remain in that total. The agent count is the number of distinct assigned owners with work in progress or recheck, excluding Alex and the reserved owner `Unassigned`. AI Fleet owns process liveness. The footer counts currently completed items whose completion falls on today's Warsaw date, archived items and distinct items changed in the last hour.
+The pulse counts completed leaf items out of the project's leaf items. Archived completions remain in that total. The agent count is the number of distinct assigned owners with work in progress or recheck, excluding the user and the reserved owner `Unassigned`. AI Fleet owns process liveness. The footer counts currently completed items whose completion falls on today's Warsaw date, archived items and distinct items changed in the last hour.
 
 ## Exports and archive
 
