@@ -19,7 +19,7 @@ def scope_options(parser):
     parser.add_argument("--zoom", choices=("focus", "features", "business", "item"))
     parser.add_argument("--project")
     parser.add_argument("--id", "--item", dest="item_id", help="item for the detail view")
-    parser.add_argument("--all", action="store_true", help="show every item needing Alex in the focus view")
+    parser.add_argument("--all", action="store_true", help="show every item needing user attention in the focus view")
 
 
 def item_options(parser, creating=False):
@@ -49,7 +49,7 @@ def parser():
                                   epilog="Use ai-board COMMAND --help for options.")
     top.add_argument("-V", "--version", action="version", version=f"ai-board {__version__}")
     top.add_argument("--db", help="SQLite path (or AI_BOARD_DB)")
-    top.add_argument("--actor", help="event author (or AI_BOARD_ACTOR, default Alex)")
+    top.add_argument("--actor", help="event author (or AI_BOARD_ACTOR, default user)")
     scope_options(top)
     commands = top.add_subparsers(dest="command")
     commands.add_parser("version", help="print the installed version")
@@ -105,7 +105,7 @@ def arguments(argv):
         rest = ["list", "--project", rest[0], *rest[1:]]
     args = parser().parse_args(rest)
     args.db = common.db or os.environ.get("AI_BOARD_DB") or store.DEFAULT_DB
-    args.actor = common.actor or os.environ.get("AI_BOARD_ACTOR") or "Alex"
+    args.actor = common.actor or os.environ.get("AI_BOARD_ACTOR") or "user"
     return args
 
 

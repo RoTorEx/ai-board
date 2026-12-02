@@ -10,6 +10,7 @@ import time
 import unittest
 from contextlib import closing
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 from aiboard import store, views
 from aiboard.layout import width
@@ -36,14 +37,18 @@ class BoardTests(unittest.TestCase):
         return self.command("add", title, "--id", key, "--project", "work", *args)
 
     def test_empty_storage_permissions_and_overrides(self):
-        self.assertIn("No items need Alex.", self.command())
+        self.assertIn("No items need user.", self.command())
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.path.parent.stat().st_mode), 0o700)
         with closing(store.connect(self.path)) as db:
             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
             self.assertEqual(db.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
             self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+        del self.env["AI_BOARD_ACTOR"]
         self.add("REF-1", "Original")
+        self.assertIn("user · add · REF-1", self.command("log"))
+        with closing(store.connect(self.path)) as db:
+            self.assertEqual(store.get(db, "REF-1")["owner"], "user")
         other = self.root / "elsewhere.db"
         self.assertIn("No active projects.", self.command("list", "--db", str(other)))
         self.assertNotIn("Original", self.command("work", "--db", str(other)))
@@ -51,6 +56,24 @@ class BoardTests(unittest.TestCase):
         with closing(sqlite3.connect(foreign)) as db:
             db.execute("CREATE TABLE unrelated(n)")
         self.assertIn("different SQLite", self.command("--db", str(foreign), ok=False))
+
+    def test_existing_database_keeps_user_attention_and_history(self):
+        legacy_schema = (store.SCHEMA[0].replace("DEFAULT 'user'", "DEFAULT 'Previous Owner'"), *store.SCHEMA[1:])
+        with patch.object(store, "SCHEMA", legacy_schema), closing(store.connect(self.path)):
+            pass
+        self.command("add", "Existing item", "--id", "OLD", "--status", "recheck",
+                     "--owner", "Previous Owner", "--actor", "Previous Owner")
+
+        self.add("NEW", "New item", "--status", "ready")
+        focus = self.command()
+        self.assertIn("OLD", focus)
+        self.assertIn("NEW", focus)
+        pulse_row = next(line for line in focus.split("PROJECTS PULSE")[1].splitlines() if "inbox" in line)
+        self.assertEqual(pulse_row.split("│")[-3].strip(), "0")
+        self.assertIn("Previous Owner · add · OLD", self.command("log"))
+        with closing(store.connect(self.path)) as db:
+            self.assertEqual(store.get(db, "OLD")["owner"], "Previous Owner")
+            self.assertEqual(store.get(db, "NEW")["owner"], "user")
 
     def test_hierarchy_and_rollups(self):
         self.add("R", "Release", "--level", "business")
@@ -89,7 +112,7 @@ class BoardTests(unittest.TestCase):
         positions = [view.index(label) for label in store.STATUSES.values()]
         self.assertEqual(positions, sorted(positions))
         for idx in range(4):
-            self.add(f"A-{idx}", f"Ask {idx}", "--owner", "Alex", "--status", "recheck")
+            self.add(f"A-{idx}", f"Ask {idx}", "--owner", "user", "--status", "recheck")
         focus = self.command()
         top = focus.split("PROJECTS PULSE")[0]
         self.assertIn("2 more", top)
@@ -122,7 +145,7 @@ class BoardTests(unittest.TestCase):
                  "--ref", "EX-1", "--brief-path", "/brief.txt", "--target", "candidate 4", "--session-id", "work-7")
         self.assertIn("/brief.txt", self.command("next", "--owner", "codex", "--project", "work"))
         self.assertIn("EX-1", self.command("next", "--owner", "Codex"))
-        self.assertIn("No ready", self.command("next", "--owner", "Alex"))
+        self.assertIn("No ready", self.command("next", "--owner", "user"))
         self.command("set", "T", "--next", "Old step")
         self.command("set", "T", "--clear-next", "--next", "Recheck the device", "--actor", "Opus")
         self.command("done", "T", "--evidence", "Verified candidate 4")

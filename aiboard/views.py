@@ -5,16 +5,16 @@ from datetime import datetime, timedelta, timezone
 import re
 
 from .layout import expand_tabs, table
-from .store import FINISHED, STATUSES, WARSAW, get, unpack, utcstamp
+from .store import FINISHED, STATUSES, WARSAW, get, unpack, user_owners, utcstamp
 
 
 def local_time(stamp):
     return datetime.fromisoformat(stamp).astimezone(WARSAW).strftime("%Y-%m-%d %H:%M %Z")
 
 
-def needs_alex(item):
+def needs_user(item, owners):
     return (item["status"] in {"blocked", "to_agree", "waiting"}
-            or item["owner"].casefold() == "alex" and item["status"] in {"in_progress", "recheck", "ready"})
+            or item["owner"].casefold() in owners and item["status"] in {"in_progress", "recheck", "ready"})
 
 
 ORDER = {status: position for position, status in enumerate(STATUSES)}
@@ -80,8 +80,10 @@ def history(rows):
 
 
 def focus(db, board, show_all=False):
-    needs = [i for i in board.active if needs_alex(i)]
-    blocks = ["NEEDS ALEX"]
+    owners = user_owners(db)
+    agent_exclusions = owners | {"unassigned"}
+    needs = [i for i in board.active if needs_user(i, owners)]
+    blocks = ["NEEDS USER"]
     if needs:
         rows = [[STATUSES[i["status"]], i["project"], i["id"] + "  " + i["title"],
                  i["next_notes"][0] if i["next_notes"] else "Open item for details."]
@@ -90,7 +92,7 @@ def focus(db, board, show_all=False):
         if len(needs) > len(rows):
             blocks.append(f"{len(needs) - len(rows)} more · ai-board --all")
     else:
-        blocks.append("No items need Alex.")
+        blocks.append("No items need user.")
     active_projects = sorted({i["project"] for i in board.active if i["status"] not in FINISHED})
     pulse = []
     for project in active_projects:
@@ -100,11 +102,12 @@ def focus(db, board, show_all=False):
                   and (not i["archived_at"] or i["status"] in FINISHED)
                   and not any(child["project"] == project for child in board.children.get(i["id"], ()))]
         completed = sum(i["status"] in FINISHED for i in leaves)
-        agents = {i["owner"].casefold() for i in items if i["owner"].casefold() not in {"alex", "unassigned"}
+        agents = {i["owner"].casefold() for i in items if i["owner"].casefold() not in agent_exclusions
                   and i["status"] in {"in_progress", "recheck"}}
-        pulse.append([project, bar(completed, len(leaves)), str(len(agents)), str(sum(map(needs_alex, items)))])
+        pulse.append([project, bar(completed, len(leaves)), str(len(agents)),
+                      str(sum(needs_user(i, owners) for i in items))])
     blocks.extend(["", "PROJECTS PULSE",
-                   table(["Project", "Progress", "Active agents", "Needs Alex"], [20, 20, 13, 10], pulse)
+                   table(["Project", "Progress", "Active agents", "Needs User"], [20, 20, 13, 10], pulse)
                    if pulse else "No active projects."])
     now = datetime.now(timezone.utc)
     today = now.astimezone(WARSAW).date()

@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 WARSAW = ZoneInfo("Europe/Warsaw")
 DEFAULT_DB = Path.home() / ".local/state/ai-board/board.db"
+DEFAULT_OWNER = "user"
 APPLICATION_ID = 0x41494244  # AIBD
 STATUSES = {
     "blocked": "🔴 Blocked", "to_agree": "🟣 To agree", "waiting": "🟠 Waiting",
@@ -22,13 +23,13 @@ STATUSES = {
 FINISHED = {"done", "verified"}
 LEVELS = ("business", "feature", "task")
 SCHEMA = (
-    """CREATE TABLE items (
+    f"""CREATE TABLE items (
         id TEXT PRIMARY KEY NOT NULL, project TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'feature'
         CHECK(level IN ('business','feature','task')), parent_id TEXT REFERENCES items(id),
         title TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN
         ('blocked','to_agree','waiting','in_progress','recheck','ready','planned','done','verified')),
         priority INTEGER NOT NULL DEFAULT 2 CHECK(priority BETWEEN 1 AND 5),
-        owner TEXT NOT NULL DEFAULT 'Alex', ref TEXT, brief_path TEXT, session_id TEXT, target TEXT,
+        owner TEXT NOT NULL DEFAULT '{DEFAULT_OWNER}', ref TEXT, brief_path TEXT, session_id TEXT, target TEXT,
         done_notes TEXT NOT NULL DEFAULT '[]', next_notes TEXT NOT NULL DEFAULT '[]',
         milestones_done INTEGER, milestones_total INTEGER,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT, archived_at TEXT,
@@ -135,6 +136,17 @@ def unpack(row):
     return item
 
 
+def user_owners(db):
+    owners = {DEFAULT_OWNER}
+    # Older databases recorded their original user identity as the SQL default.
+    # Recognize its items without rewriting owners or append-only events.
+    default = next(column["dflt_value"] for column in db.execute("PRAGMA table_info(items)")
+                   if column["name"] == "owner")
+    if default and default.startswith("'") and default.endswith("'"):
+        owners.add(default[1:-1].replace("''", "'").casefold())
+    return owners
+
+
 def get(db, item_id):
     row = db.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
     if row is None:
@@ -174,7 +186,7 @@ def save(db, args, creating=False, action=None):
         if db.execute("SELECT 1 FROM items WHERE id=?", (item_id,)).fetchone():
             raise ValueError(f"item {item_id!r} already exists")
         item = dict(id=item_id, project="inbox", level="feature", parent_id=None,
-                    title=None, status="planned", priority=2, owner="Alex", ref=None,
+                    title=None, status="planned", priority=2, owner=DEFAULT_OWNER, ref=None,
                     brief_path=None, session_id=None, target=None, done_notes=[], next_notes=[],
                     milestones_done=None, milestones_total=None, created_at=now,
                     updated_at=now, completed_at=None, archived_at=None)
