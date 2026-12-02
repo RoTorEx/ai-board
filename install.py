@@ -1,11 +1,15 @@
 """Build the installed command as one atomically replaced, stdlib-only Python zipapp."""
 
+import argparse
 import os
 from pathlib import Path
 import shlex
 import sys
 import tempfile
 import zipfile
+
+sys.dont_write_bytecode = True
+from aiboard.distribution import MARKER, record_repository, source_repository
 
 
 def install(target, launcher=None):
@@ -47,10 +51,23 @@ def install(target, launcher=None):
             temporary.unlink()
     if launcher is not None:
         print(launcher)
+    if target.parent.name == "bin":
+        root = target.parent.parent
+        repo = source_repository(source)
+        if repo or not (root / MARKER).exists():
+            record_repository(root, repo)
 
 
 if __name__ == "__main__":
-    target = Path(sys.argv[1]).expanduser()
+    parser = argparse.ArgumentParser(description="Install the standalone AI Board command")
+    destinations = parser.add_mutually_exclusive_group()
+    destinations.add_argument("target", nargs="?", type=Path, help="legacy executable destination")
+    destinations.add_argument("--dir", type=Path, help="installation root")
+    destinations.add_argument("--toolbelt", action="store_true", help="use the personal Toolbelt home")
+    args = parser.parse_args()
     home = Path.home()
+    default = os.environ.get("AI_BOARD_INSTALL_DIR") or home / ".ai-board"
+    root = home / ".toolbelt/ai-board" if args.toolbelt else args.dir or Path(default)
+    target = (args.target or root / "bin/ai-board").expanduser().absolute()
     launcher = home / ".local/bin/ai-board" if target == home / ".toolbelt/ai-board/bin/ai-board" else None
     install(target, launcher)
