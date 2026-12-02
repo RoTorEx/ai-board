@@ -1,0 +1,62 @@
+# AI Board
+
+Open today's decisions, then a project, then one item and its evidence. AI Board runs offline with Python 3.9 or later, SQLite and the system time-zone database.
+
+```sh
+make check
+make install-local
+ai-board
+ai-board tracker
+ai-board show F-136
+```
+
+The installer builds one executable at `~/.toolbelt/ai-board/bin/ai-board`. A new interactive shell picks it up through the existing Toolbelt PATH. Scripts and noninteractive clients can use its absolute path.
+
+## Work and handoff
+
+```sh
+ai-board add "Home layers" --id F-136 --project tracker --owner Opus --status ready \
+  --ref EX-136 --brief-path ~/Desktop/original-brief.md --target "iPhone 13 mini"
+ai-board next --project tracker --owner Opus
+ai-board set F-136 --status in_progress --next "Opus: check the edit controls on the candidate build" --actor Opus
+ai-board add "Check the edit controls" --id G-1 --level task --parent F-136 --project tracker --owner Opus
+ai-board done G-1 --verified --evidence "Edit controls exercised on the candidate device" --actor Opus
+ai-board log --since 1h --project tracker
+```
+
+`add` accepts a positional title or `--title`. New items default to project `inbox`, level `feature`, status `planned`, priority 2 and owner Alex. Without `--id`, each writer reserves the next `B-01`, `B-02`, … inside its transaction. `--actor` or `AI_BOARD_ACTOR` names the person or client performing a write. `--owner` names the person or client responsible for the work.
+
+`set` accepts the same item fields. Repeat `--evidence` or `--next` to append notes. `--clear-next --next "..."` replaces the current steps while retaining the event history. Clear optional metadata with an empty value, for example `--parent ''`. Use `done` for a delivered result and `done --verified` for acceptance on the named target and candidate. Reopening an item via `set --status recheck` clears its completion time. Each project owns its acceptance criteria.
+
+## Views
+
+- `ai-board` shows up to five items needing Alex, a pulse for every active project and three footer counts. `--all` opens the full attention list. Blocked, to-agree and waiting items qualify under any owner. Alex's ready, in-progress and recheck items also qualify.
+- `ai-board PROJECT` or `ai-board list --project PROJECT --zoom features` shows features and standalone tasks. Child tasks appear on their parent's detail view. A project's name can match a command when passed with `--project`.
+- `ai-board show ID` includes the owner, reference, brief path, session tag, target, timestamps, children and eight latest events. Archived items can still be opened by ID.
+- `ai-board business` or `ai-board --zoom business` shows business initiatives. A business item may span features in different projects. Each child task belongs to its feature's project.
+- `ai-board next` chooses the highest-priority ready item matching the optional project and owner. It displays the brief and reference. Picking up work is an explicit `set`.
+- `ai-board log --since 1h` shows the actors and changes. Times display in Europe/Warsaw. Stored timestamps use UTC. Relative filters accept minutes, hours, days or weeks and absolute filters accept ISO dates and times.
+
+Rows sort by status, priority (1 first), and ID. A parent counts its directly completed or verified children, including archived children. A leaf counts evidence out of all evidence and next notes. Override a leaf's counts with `--milestones 2/3`, or return to `--milestones auto`.
+
+The pulse counts completed leaf items out of the project's leaf items. Archived completions remain in that total. The agent count is the number of distinct assigned owners with work in progress or recheck, excluding Alex and the reserved owner `Unassigned`. AI Fleet owns process liveness. The footer counts currently completed items whose completion falls on today's Warsaw date, archived items and distinct items changed in the last hour.
+
+## Exports and archive
+
+```sh
+ai-board render --project tracker --out ~/Desktop/tracker.txt
+ai-board render --id F-136 --md
+ai-board export add tracker-plan --project tracker --out ~/Desktop/tracker.txt
+ai-board export list
+ai-board archive F-136
+ai-board archive --project tracker --before 1d
+ai-board export rm tracker-plan
+```
+
+An explicit archive keeps the item and history. Bulk archive selects completed items older than the cutoff (default one day). `export rm` unregisters a file and leaves its last rendered contents in place. Use `--md` for a fenced text block.
+
+Writes use SQLite WAL, a five-second busy timeout, foreign keys and serialized read-modify-write transactions. Each item mutation and its event commit together. After a successful write, each registered view is rendered from current committed state under the writer lock and replaced atomically. A reader sees one complete version of a file. If publication fails or the process stops between commit and refresh, restore access to the target directory and run `ai-board export refresh`. Replaying an item mutation can duplicate notes.
+
+The default database is `~/.local/state/ai-board/board.db`. Its directory is private (0700) and the DB and exports use 0600. Set `AI_BOARD_DB` or pass `--db PATH` for a different local database. The selected parent directory of an existing custom path keeps its permissions. A shared board requires each participating client to have filesystem access to that directory, including SQLite's WAL and SHM files. The application stores references to external issues and raw briefs. It makes no network requests.
+
+Tables target a monospace font with one-cell ambiguous characters and two-cell emoji presentation. The renderer keeps combining marks, emoji modifiers, flags, keycaps and joined emoji together. Eight-cell tab stops after fallback glyphs align borders in plain text. Fenced Markdown expands these stops to spaces. The project view fits in 117 terminal columns. Window size, font choice and a terminal's ambiguous-width setting control the final display.
