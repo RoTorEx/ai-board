@@ -174,6 +174,29 @@ class BoardTests(unittest.TestCase):
         self.assertIn(chr(96) * 3 + "text", markdown)
         self.assertNotIn("\t", markdown)
 
+    def test_quick_look_fallback_fonts_keep_every_project_border_on_grid(self):
+        self.add("U", "界" * 10, "--status", "blocked", "--owner", "🙂",
+                 "--evidence", "🙂" * 16, "--next", "界" * 18)
+        lines = self.command("work").splitlines()
+        top = next(line for line in lines if line.startswith("┌"))
+        self.assertLessEqual(len(top), 117)
+        expected = [i * 100 for i, char in enumerate(top) if char in "┌┬┐"]
+        # An independent fractional-advance fixture reproduces the drift seen in
+        # Quick Look. A plain count of terminal columns also passes for broken output.
+        advance = {"界": 167, "🙂": 225, "🔴": 225}
+        for line in lines:
+            if not line.startswith("│"):
+                continue
+            x, borders = 0, []
+            for char in line:
+                if char == "│":
+                    borders.append(x)
+                if char == "\t":
+                    x = (x // 800 + 1) * 800
+                else:
+                    x += advance.get(char, 100)
+            self.assertEqual(borders, expected, line)
+
     def test_ten_parallel_cli_writers_and_live_export(self):
         def batch(arglists):
             processes = [subprocess.Popen([sys.executable, str(CLI), *args], env=self.env,
