@@ -4,13 +4,15 @@ import argparse
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 from contextlib import closing
+from pathlib import Path
 
-from . import exports, store, views
+from . import __version__, distribution, exports, store, views
 
 
-COMMANDS = {"list", "business", "show", "next", "log", "render", "add", "set", "done", "archive", "export"}
+COMMANDS = {"list", "business", "show", "next", "log", "render", "add", "set", "done", "archive", "export", "version", "update"}
 
 
 def scope_options(parser):
@@ -45,10 +47,16 @@ def item_options(parser, creating=False):
 def parser():
     top = argparse.ArgumentParser(prog="ai-board", description="Local work board. Use ai-board PROJECT to open a project.",
                                   epilog="Use ai-board COMMAND --help for options.")
+    top.add_argument("-V", "--version", action="version", version=f"ai-board {__version__}")
     top.add_argument("--db", help="SQLite path (or AI_BOARD_DB)")
     top.add_argument("--actor", help="event author (or AI_BOARD_ACTOR, default Alex)")
     scope_options(top)
     commands = top.add_subparsers(dest="command")
+    commands.add_parser("version", help="print the installed version")
+    updater = commands.add_parser("update", help="install the latest stable release in the active home")
+    destination = updater.add_mutually_exclusive_group()
+    destination.add_argument("--dir", type=Path, help="installation root")
+    destination.add_argument("--toolbelt", action="store_true", help="select the personal Toolbelt home")
     scope_options(commands.add_parser("list", help="focus, project features or business initiatives"))
     business = commands.add_parser("business", help="portfolio of business initiatives")
     business.add_argument("--project")
@@ -179,9 +187,16 @@ def main(argv=None):
     # The database, WAL, SHM and rendered notes are local to the invoking user.
     os.umask(0o077)
     try:
+        if args.command == "version":
+            print(f"ai-board {__version__}")
+            return 0
+        if args.command == "update":
+            root = Path.home() / ".toolbelt/ai-board" if args.toolbelt else args.dir or distribution.active_home()
+            print(distribution.update(root))
+            return 0
         with closing(store.connect(args.db)) as db:
             print(run(db, args))
-    except (ValueError, sqlite3.Error, OSError, OverflowError) as error:
+    except (ValueError, sqlite3.Error, OSError, OverflowError, subprocess.SubprocessError) as error:
         print(f"ai-board: {error}", file=sys.stderr)
         return 1
     return 0

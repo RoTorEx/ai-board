@@ -13,7 +13,9 @@ make check
 make install-local
 ```
 
-The installer builds one executable at `~/.toolbelt/ai-board/bin/ai-board`. The usual Toolbelt PATH picks it up in a new interactive shell. A small launcher in `~/.local/bin` resolves the same executable for existing client shells. A custom installation prefix leaves that launcher with its normal installation.
+The default executable is `~/.ai-board/bin/ai-board`. Use `python3 install.py --dir PATH` or `AI_BOARD_INSTALL_DIR` to choose another root. An explicit directory takes precedence. Alex's existing installation uses `python3 install.py --toolbelt`, which also maintains its launcher under `~/.local/bin`. The SQLite board has its own data location.
+
+`ai-board -V`, `--version` and `version` report the zipapp version. This unreleased checkout uses `0.0.0+local`. `ai-board update` follows a marked installation or the existing Toolbelt path. Override the destination with `AI_BOARD_HOME` or `update --dir PATH`. The installer records a GitHub origin when available. `AI_BOARD_RELEASE_REPO=OWNER/REPO` can select an explicit source. The updater expects `ai-board.pyz` and `ai-board.pyz.sha256` on a stable GitHub release and checks the downloaded version before replacement.
 
 ## Work and handoff
 
