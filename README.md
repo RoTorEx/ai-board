@@ -10,7 +10,7 @@ ai-board tracker
 ai-board show F-136
 ```
 
-The installer builds one executable at `~/.toolbelt/ai-board/bin/ai-board`. A new interactive shell picks it up through the existing Toolbelt PATH. Scripts and noninteractive clients can use its absolute path.
+The installer builds one executable at `~/.toolbelt/ai-board/bin/ai-board`. The usual Toolbelt PATH picks it up in a new interactive shell. A small launcher in `~/.local/bin` resolves the same executable for existing client shells. A custom installation prefix leaves that launcher with its normal installation.
 
 ## Work and handoff
 
