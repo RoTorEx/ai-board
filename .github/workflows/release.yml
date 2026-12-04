@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check committed release and build the zipapp
+        run: |
+          python3 tools/release.py --verify-tag "$GITHUB_REF_NAME"
+          make check
+          make package DIST_DIR="$RUNNER_TEMP/ai-board-release"
+          bundle="$RUNNER_TEMP/ai-board-release/ai-board.pyz"
+          expected="ai-board ${GITHUB_REF_NAME#v}"
+          test "$("$bundle" -V)" = "$expected"
+          test "$("$bundle" --version)" = "$expected"
+      - name: Publish and verify the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          latest_tag() {
+            local result
+            if result=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>&1); then
+              printf '%s\n' "$result"
+            elif [[ "$result" != *"HTTP 404"* ]]; then
+              printf '%s\n' "$result" >&2
+              return 1
+            fi
+          }
+          expected_latest=$(latest_tag)
+          prerelease=false
+          flags=(--latest)
+          case "$GITHUB_REF_NAME" in
+            *-alpha.*|*-beta.*|*-rc.*)
+              prerelease=true
+              flags=(--prerelease --latest=false)
+              ;;
+            *) expected_latest=$GITHUB_REF_NAME ;;
+          esac
+          dist="$RUNNER_TEMP/ai-board-release"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" \
+            "$dist/ai-board.pyz" "$dist/ai-board.pyz.sha256"
+          test "$(gh release view "$GITHUB_REF_NAME" --json isPrerelease --jq .isPrerelease)" = "$prerelease"
+          diff -u <(printf '%s\n' ai-board.pyz ai-board.pyz.sha256) \
+            <(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | sort)
+          downloaded=$(mktemp -d)
+          trap 'rm -rf "$downloaded"' EXIT
+          gh release download "$GITHUB_REF_NAME" --dir "$downloaded"
+          (cd "$downloaded" && shasum -a 256 -c ai-board.pyz.sha256)
+          test "$(latest_tag)" = "$expected_latest"

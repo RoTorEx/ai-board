@@ -17,6 +17,16 @@ The default executable is `~/.ai-board/bin/ai-board`. Use `python3 install.py --
 
 `ai-board -V`, `--version` and `version` report the zipapp version. This unreleased checkout uses `0.0.0+local`. `ai-board update` follows a marked installation or the existing Toolbelt path. Override the destination with `AI_BOARD_HOME` or `update --dir PATH`. The installer records a GitHub origin when available. `AI_BOARD_RELEASE_REPO=OWNER/REPO` can select an explicit source. The updater expects `ai-board.pyz` and `ai-board.pyz.sha256` on a stable GitHub release and checks the downloaded version before replacement.
 
+## Release
+
+Prepare the approved version from clean, synchronized main with the prompt
+in `make release` or with `make release VERSION=0.1.0`. The command accepts
+stable, alpha, beta and rc tags and checks the final metadata. Review the
+release commit and its annotated tag before running `make release-push`.
+
+`make package` builds `ai-board.pyz` and `ai-board.pyz.sha256`. The GitHub
+tag workflow publishes both assets and verifies the stable channel.
+
 ## Work and handoff
 
 ```sh
