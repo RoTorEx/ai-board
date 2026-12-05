@@ -1,3 +1,3 @@
 """Local SQLite work board."""
 
-__version__ = "0.0.0+local"
+__version__ = "0.0.1"
