@@ -78,3 +78,35 @@ The default database is `~/.local/state/ai-board/board.db`. Its directory is pri
 On macOS, Gemini CLI 0.71.1 with Seatbelt enabled needs the board directory in its sandbox settings to open the default database. In a profile that uses the object form of `tools.sandbox`, keep `enabled` set to `true` and add the absolute board directory to `allowedPaths`. Start Gemini using that profile. Passing `--sandbox` on this version overrides the settings object. For a project-local board, pass `--db` with a path inside the writable workspace.
 
 Tables target a monospace font with one-cell ambiguous characters and two-cell emoji presentation. The renderer keeps combining marks, emoji modifiers, flags, keycaps and joined emoji together. Eight-cell tab stops after fallback glyphs align borders in plain text. Fenced Markdown expands these stops to spaces. The project view fits in 117 terminal columns. Window size, font choice and a terminal's ambiguous-width setting control the final display.
+
+## Desktop pipes pilot
+
+On macOS 13 or later with Xcode command-line tools, build and open the desktop window.
+
+```sh
+make desktop
+open ".build/AI Board.app"
+```
+
+Choose a Hop project, add a named pipe for a worker, and drag **Attach Worker** into an agent's input or click it to copy the prompt. Submit the prompt in the intended session. Use **Copy Orchestrator Prompt** in the project toolbar to give another session the commands for assigning tasks and reading reports. New tasks can also be sent from the window. **Tasks** and **Reports** refresh while the window is open.
+
+**Waiting for work** means a CLI process has registered a bounded wait. A queued task with **Needs a nudge** can be collected when the session next runs the claim command. **Task claimed** describes the recorded claim. If a worker exits after claiming, the same binding can recover the task with `pipe current`. After checking the prior attempt, use `pipe retry PIPE TASK ATTEMPT` to requeue it. A delayed report or retry for an older attempt cannot change the new one.
+
+Pipes use `~/.local/state/ai-board/pipes.db`. Use `AI_BOARD_PIPE_DB` or `--db` to choose another file. For a test window, run `open -na ".build/AI Board.app" --args --db /absolute/path/to/test-pipes.db`. Every session in the pilot needs write access to that database and its SQLite sidecars.
+
+The CLI under `Contents/Resources/ai-board.pyz` is the same command built for the window. With a matching CLI, these commands exercise the handoff without the window. Replace `PIPE` and `WORKER` with the returned IDs, and use the actual task ID and attempt from `claim`.
+
+```sh
+ai-board pipe projects
+ai-board pipe create personal/example "Build verification"
+ai-board pipe invite PIPE
+ai-board pipe enqueue PIPE "Check the candidate" --file brief.md
+ai-board pipe attach WORKER
+ai-board pipe claim WORKER --wait 60
+ai-board pipe report WORKER 1 1 done --file evidence.md
+ai-board pipe reports PIPE --after 0
+```
+
+The report cursor can be passed back with `--after` to read only new reports. `progress` appends evidence while the attempt stays open. `blocked` and `done` finish the attempt. A worker reference is scoped to one pipe in a same-user store. Use `pipe replace-worker PIPE` to retire the previous reference after resolving any running task.
+
+[Pilot decision and measurements](docs/pipes-pilot.md)

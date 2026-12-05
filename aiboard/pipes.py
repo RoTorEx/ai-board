@@ -1,0 +1,262 @@
+"""Local project handoffs and their worker attempts."""
+
+import hashlib
+import json
+import subprocess
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from .store import clean, connect_database, transaction, utcstamp
+
+
+DEFAULT_DB = Path.home() / ".local/state/ai-board/pipes.db"
+DEFAULT_HOP = Path.home() / ".toolbelt/hop/bin/hop"
+APPLICATION_ID = 0x41495045  # AIPE
+REPORT_KINDS = ("progress", "blocked", "done")
+SCHEMA = (
+    """CREATE TABLE pipes (
+        id TEXT PRIMARY KEY NOT NULL, project TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE,
+        worker TEXT NOT NULL UNIQUE, attached_at TEXT, wait_id TEXT, waiting_until TEXT,
+        UNIQUE(project, name))""",
+    """CREATE TABLE pipe_tasks (
+        id INTEGER PRIMARY KEY, pipe_id TEXT NOT NULL REFERENCES pipes(id),
+        title TEXT NOT NULL, body TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('queued','running','blocked','done')),
+        attempt INTEGER NOT NULL DEFAULT 0, queued_at TEXT NOT NULL, claimed_at TEXT)""",
+    "CREATE INDEX pipe_tasks_inbox ON pipe_tasks(pipe_id, status, queued_at, id)",
+    "CREATE UNIQUE INDEX one_running_task ON pipe_tasks(pipe_id) WHERE status = 'running'",
+    """CREATE TABLE pipe_reports (
+        id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES pipe_tasks(id),
+        attempt INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('progress','blocked','done')),
+        body TEXT NOT NULL, at TEXT NOT NULL, UNIQUE(task_id, attempt, kind, body))""",
+)
+
+
+def connect(path):
+    return connect_database(path, DEFAULT_DB.parent, APPLICATION_ID, SCHEMA)
+
+
+def key(prefix):
+    return f"{prefix}-{uuid.uuid4().hex}"
+
+
+def projects(db, hop):
+    """Read the Hop registry and retain access to pipes whose project moved offline."""
+    catalog = {}
+    error = None
+    try:
+        result = subprocess.run(
+            [str(Path(hop).expanduser()), "list", "--json", "--all-scopes"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, timeout=5,
+        )
+        for entry in json.loads(result.stdout):
+            scope, name = entry["scope"], entry["name"]
+            if entry["available"] and not entry["jump_root"] and scope != "archive":
+                project = f"{scope}/{name}"
+                catalog[project] = dict(id=project, name=name, scope=scope, path=entry["path"], available=True)
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as failure:
+        error = f"Hop could not list projects: {failure}"
+    for (project,) in db.execute("SELECT DISTINCT project FROM pipes"):
+        scope, _, name = project.rpartition("/")
+        catalog.setdefault(project, dict(id=project, name=name, scope=scope, path=None, available=False))
+    return dict(projects=sorted(catalog.values(), key=lambda entry: (entry["scope"], entry["name"].casefold())),
+                hop_error=error)
+
+
+def create(db, project, name):
+    pipe = key("P")
+    project, name = clean(project, "project"), clean(name, "pipe name")
+    with transaction(db, write=True):
+        if db.execute("SELECT 1 FROM pipes WHERE project=? AND name=?", (project, name)).fetchone():
+            raise ValueError(f"{project} already has a pipe named {name!r}")
+        db.execute("INSERT INTO pipes(id, project, name, worker) VALUES (?,?,?,?)",
+                   (pipe, project, name, key("W")))
+    return dict(id=pipe, project=project, name=name)
+
+
+def get_pipe(db, pipe):
+    row = db.execute("SELECT * FROM pipes WHERE id=?", (pipe,)).fetchone()
+    if row is None:
+        raise ValueError("unknown pipe")
+    return row
+
+
+def get_worker(db, worker, *, attached=True):
+    row = db.execute("SELECT * FROM pipes WHERE worker=?", (worker,)).fetchone()
+    if row is None:
+        raise ValueError("unknown worker reference")
+    if attached and row["attached_at"] is None:
+        raise ValueError("attach this worker before claiming or reporting")
+    return row
+
+
+def invite(db, pipe):
+    return get_pipe(db, pipe)["worker"]
+
+
+def attach(db, worker):
+    with transaction(db, write=True):
+        row = get_worker(db, worker, attached=False)
+        db.execute("UPDATE pipes SET attached_at=COALESCE(attached_at, ?) WHERE id=?", (utcstamp(), row["id"]))
+    return {field: row[field] for field in ("id", "project", "name")}
+
+
+def replace_worker(db, pipe):
+    with transaction(db, write=True):
+        get_pipe(db, pipe)
+        if running_task(db, pipe):
+            raise ValueError("resolve the running task before replacing its worker")
+        db.execute("UPDATE pipes SET worker=?, attached_at=NULL, wait_id=NULL, waiting_until=NULL WHERE id=?",
+                   (key("W"), pipe))
+    return dict(id=pipe)
+
+
+def body_text(value):
+    if not value.strip() or "\x00" in value:
+        raise ValueError("provide non-empty task or report text")
+    return value
+
+
+def enqueue(db, pipe, title, body):
+    with transaction(db, write=True):
+        get_pipe(db, pipe)
+        row = db.execute("INSERT INTO pipe_tasks(pipe_id,title,body,status,queued_at) VALUES (?,?,?,'queued',?)",
+                         (pipe, clean(title, "task title"), body_text(body), utcstamp()))
+    return dict(id=row.lastrowid, pipe_id=pipe)
+
+
+def running_task(db, pipe):
+    row = db.execute("SELECT * FROM pipe_tasks WHERE pipe_id=? AND status='running'", (pipe,)).fetchone()
+    return dict(row) if row else None
+
+
+def current(db, worker):
+    with transaction(db):
+        return running_task(db, get_worker(db, worker)["id"])
+
+
+def _claim(db, worker, wait_id=None, waiting_until=None):
+    with transaction(db, write=True):
+        pipe = get_worker(db, worker)
+        if pipe["waiting_until"] and pipe["waiting_until"] > utcstamp() and pipe["wait_id"] != wait_id:
+            raise ValueError("this worker already has a waiting claim")
+        if running_task(db, pipe["id"]):
+            raise ValueError("this pipe already has a running task; use current to resume it")
+        row = db.execute("""SELECT * FROM pipe_tasks WHERE pipe_id=? AND status='queued'
+                            ORDER BY queued_at, id LIMIT 1""", (pipe["id"],)).fetchone()
+        if row:
+            task = dict(row, status="running", attempt=row["attempt"] + 1, claimed_at=utcstamp())
+            db.execute("UPDATE pipe_tasks SET status=:status, attempt=:attempt, claimed_at=:claimed_at WHERE id=:id",
+                       task)
+            db.execute("UPDATE pipes SET wait_id=NULL, waiting_until=NULL WHERE id=?", (pipe["id"],))
+            return task, pipe["id"]
+        if waiting_until is not None:
+            db.execute("UPDATE pipes SET wait_id=?, waiting_until=? WHERE id=?",
+                       (wait_id, waiting_until, pipe["id"]))
+        return None, pipe["id"]
+
+
+def claim(db, worker, wait):
+    if not 0 <= wait <= 300:
+        raise ValueError("wait must be between 0 and 300 seconds")
+    if not wait:
+        return _claim(db, worker)[0]
+    wait_id = key("wait")
+    deadline = time.monotonic() + wait
+    until = utcstamp(datetime.now(timezone.utc) + timedelta(seconds=wait))
+    try:
+        task, pipe = _claim(db, worker, wait_id, until)
+        if task:
+            return task
+        while time.monotonic() < deadline:
+            get_worker(db, worker)
+            ready = db.execute("SELECT 1 FROM pipe_tasks WHERE pipe_id=? AND status='queued' LIMIT 1", (pipe,))
+            if ready.fetchone():
+                task, _ = _claim(db, worker, wait_id)
+                if task:
+                    return task
+            time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+        return None
+    finally:
+        with transaction(db, write=True):
+            db.execute("UPDATE pipes SET wait_id=NULL, waiting_until=NULL WHERE worker=? AND wait_id=?",
+                       (worker, wait_id))
+
+
+def report(db, worker, task_id, attempt, kind, body):
+    body = body_text(body)
+    with transaction(db, write=True):
+        pipe = get_worker(db, worker)
+        task = db.execute("SELECT * FROM pipe_tasks WHERE id=? AND pipe_id=?", (task_id, pipe["id"])).fetchone()
+        if task is None:
+            raise ValueError("task does not belong to this pipe")
+        recorded = db.execute("SELECT id FROM pipe_reports WHERE task_id=? AND attempt=? AND kind=? AND body=?",
+                              (task_id, attempt, kind, body)).fetchone()
+        if recorded:
+            return dict(id=recorded["id"], task_id=task_id)
+        if task["status"] != "running" or task["attempt"] != attempt:
+            raise ValueError("the task attempt is no longer running")
+        cursor = db.execute("INSERT INTO pipe_reports(task_id,attempt,kind,body,at) VALUES (?,?,?,?,?)",
+                            (task_id, attempt, kind, body, utcstamp()))
+        if kind != "progress":
+            db.execute("UPDATE pipe_tasks SET status=? WHERE id=?", (kind, task_id))
+    return dict(id=cursor.lastrowid, task_id=task_id)
+
+
+def retry(db, pipe, task_id, attempt):
+    with transaction(db, write=True):
+        updated = db.execute("""UPDATE pipe_tasks SET status='queued', queued_at=?, claimed_at=NULL
+                                WHERE pipe_id=? AND id=? AND attempt=? AND status IN ('blocked','running')""",
+                             (utcstamp(), pipe, task_id, attempt))
+        if not updated.rowcount:
+            raise ValueError("the selected task attempt is no longer blocked or running")
+    return dict(id=task_id)
+
+
+def _reports(db, pipe, after=0, limit=-1):
+    return [dict(row) for row in db.execute("""
+        SELECT r.*, t.title FROM pipe_reports r JOIN pipe_tasks t ON t.id=r.task_id
+        WHERE t.pipe_id=? AND r.id>? ORDER BY r.id LIMIT ?""", (pipe, after, limit))]
+
+
+def reports(db, pipe, after, limit):
+    if after < 0 or not 1 <= limit <= 100:
+        raise ValueError("use a non-negative report cursor and a limit of 1 to 100")
+    with transaction(db):
+        get_pipe(db, pipe)
+        entries = _reports(db, pipe, after, limit)
+    return dict(reports=entries, cursor=entries[-1]["id"] if entries else after)
+
+
+def detail_version(db, pipe, worker):
+    states = [tuple(row) for row in db.execute("""
+        SELECT id, status, attempt, queued_at, claimed_at FROM pipe_tasks WHERE pipe_id=? ORDER BY id""", (pipe,))]
+    latest = db.execute("""SELECT MAX(r.id) FROM pipe_reports r JOIN pipe_tasks t ON t.id=r.task_id
+                            WHERE t.pipe_id=?""", (pipe,)).fetchone()[0]
+    return hashlib.sha256(json.dumps([worker, states, latest]).encode("utf-8")).hexdigest()
+
+
+def overview(db, project, selected, known_detail=None):
+    with transaction(db):
+        rows = db.execute("""
+            SELECT p.id, p.name, p.project, p.attached_at, p.waiting_until,
+                COUNT(CASE WHEN t.status='queued' THEN 1 END) AS queued,
+                COUNT(CASE WHEN t.status='running' THEN 1 END) AS running,
+                COUNT(CASE WHEN t.status='blocked' THEN 1 END) AS blocked
+            FROM pipes p LEFT JOIN pipe_tasks t ON t.pipe_id=p.id
+            WHERE (? IS NULL OR p.project=?)
+            GROUP BY p.id ORDER BY p.project, p.name""", (project, project)).fetchall()
+        summaries = [dict(row, waiting=bool(row["waiting_until"] and row["waiting_until"] > utcstamp()))
+                     for row in rows]
+        detail = None
+        revision = None
+        if selected and any(row["id"] == selected for row in rows):
+            worker = invite(db, selected)
+            revision = detail_version(db, selected, worker)
+            if revision != known_detail:
+                tasks = [dict(row) for row in db.execute("SELECT * FROM pipe_tasks WHERE pipe_id=? ORDER BY id DESC",
+                                                        (selected,))]
+                detail = dict(id=selected, worker=worker, tasks=tasks, reports=_reports(db, selected))
+    return dict(pipes=summaries, detail=detail, detail_revision=revision)

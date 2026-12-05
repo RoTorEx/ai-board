@@ -9,10 +9,10 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-from . import __version__, distribution, exports, store, views
+from . import __version__, distribution, exports, pipe_cli, pipes, store, views
 
 
-COMMANDS = {"list", "business", "show", "next", "log", "render", "add", "set", "done", "archive", "export", "version", "update"}
+COMMANDS = {"list", "business", "show", "next", "log", "render", "add", "set", "done", "archive", "export", "version", "update", "pipe"}
 
 
 def scope_options(parser):
@@ -103,6 +103,7 @@ def parser():
     actions.add_parser("rm").add_argument("name")
     actions.add_parser("list")
     actions.add_parser("refresh")
+    pipe_cli.add_parser(commands)
     return top
 
 
@@ -114,7 +115,10 @@ def arguments(argv):
     if rest and not rest[0].startswith("-") and rest[0] not in COMMANDS:
         rest = ["list", "--project", rest[0], *rest[1:]]
     args = parser().parse_args(rest)
-    args.db = common.db or os.environ.get("AI_BOARD_DB") or store.DEFAULT_DB
+    if args.command == "pipe":
+        args.db = common.db or os.environ.get("AI_BOARD_PIPE_DB") or pipes.DEFAULT_DB
+    else:
+        args.db = common.db or os.environ.get("AI_BOARD_DB") or store.DEFAULT_DB
     args.actor = common.actor or os.environ.get("AI_BOARD_ACTOR") or "user"
     args.verbose = common.verbose
     return args
@@ -206,6 +210,10 @@ def main(argv=None):
         if args.command == "update":
             root = Path.home() / ".toolbelt/ai-board" if args.toolbelt else args.dir or distribution.active_home()
             print(distribution.update(root))
+            return 0
+        if args.command == "pipe":
+            with closing(pipes.connect(args.db)) as db:
+                print(pipe_cli.run(db, args))
             return 0
         with closing(store.connect(args.db)) as db:
             print(run(db, args))
