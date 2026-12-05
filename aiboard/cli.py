@@ -44,12 +44,23 @@ def item_options(parser, creating=False):
     parser.add_argument("--milestones", help="explicit leaf progress DONE/TOTAL, or auto for note counts")
 
 
+class HelpParser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, add_help=False, **kwargs)
+        self.add_argument("--help", action="help", help="show this help message and exit")
+
+
+def global_options(parser):
+    parser.add_argument("-V", "--version", action="version", version=f"ai-board {__version__}")
+    parser.add_argument("-v", "--verbose", action="store_true", help="show diagnostic context on stderr")
+    parser.add_argument("--db", help="SQLite path (or AI_BOARD_DB)")
+    parser.add_argument("--actor", help="event author (or AI_BOARD_ACTOR, default user)")
+
+
 def parser():
-    top = argparse.ArgumentParser(prog="ai-board", description="Local work board. Use ai-board PROJECT to open a project.",
+    top = HelpParser(prog="ai-board", description="Local work board. Use ai-board PROJECT to open a project.",
                                   epilog="Use ai-board COMMAND --help for options.")
-    top.add_argument("-V", "--version", action="version", version=f"ai-board {__version__}")
-    top.add_argument("--db", help="SQLite path (or AI_BOARD_DB)")
-    top.add_argument("--actor", help="event author (or AI_BOARD_ACTOR, default user)")
+    global_options(top)
     scope_options(top)
     commands = top.add_subparsers(dest="command")
     commands.add_parser("version", help="print the installed version")
@@ -96,16 +107,16 @@ def parser():
 
 
 def arguments(argv):
-    # Pull these two global options out before resolving the positional project shorthand.
+    # Resolve global options before expanding the positional project shorthand.
     global_parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    global_parser.add_argument("--db")
-    global_parser.add_argument("--actor")
+    global_options(global_parser)
     common, rest = global_parser.parse_known_args(argv)
     if rest and not rest[0].startswith("-") and rest[0] not in COMMANDS:
         rest = ["list", "--project", rest[0], *rest[1:]]
     args = parser().parse_args(rest)
     args.db = common.db or os.environ.get("AI_BOARD_DB") or store.DEFAULT_DB
     args.actor = common.actor or os.environ.get("AI_BOARD_ACTOR") or "user"
+    args.verbose = common.verbose
     return args
 
 
@@ -184,6 +195,8 @@ def run(db, args):
 
 def main(argv=None):
     args = arguments(sys.argv[1:] if argv is None else argv)
+    if args.verbose:
+        print(f"AI Board database: {Path(args.db).expanduser()}", file=sys.stderr)
     # The database, WAL, SHM and rendered notes are local to the invoking user.
     os.umask(0o077)
     try:
