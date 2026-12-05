@@ -1,9 +1,18 @@
 PYTHON ?= python3
 DIST_DIR ?= $(HOME)/construction_side/ai-board/dist
+DESKTOP_APP ?= .build/AI Board.app
+MACOS_TARGET ?= $(shell uname -m)-apple-macos13.0
 
-.PHONY: check install-local package release release-push
+.PHONY: check desktop install-local package release release-push
 check:
 	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tests -v
+
+desktop:
+	mkdir -p "$(DESKTOP_APP)/Contents/MacOS" "$(DESKTOP_APP)/Contents/Resources"
+	swiftc -O -target "$(MACOS_TARGET)" desktop/*.swift -o "$(DESKTOP_APP)/Contents/MacOS/AI Board"
+	cp desktop/Info.plist "$(DESKTOP_APP)/Contents/Info.plist"
+	$(PYTHON) install.py "$(DESKTOP_APP)/Contents/Resources/ai-board.pyz"
+	codesign --force --sign - "$(DESKTOP_APP)"
 
 install-local:
 	$(PYTHON) install.py $(if $(PREFIX),--dir "$(PREFIX)")

@@ -1,0 +1,113 @@
+"""CLI and machine-readable views for project pipes."""
+
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+
+from . import pipes
+
+
+def input_options(parser):
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--text", help="inline Markdown")
+    source.add_argument("--file", help="read Markdown from a UTF-8 file or - for stdin")
+
+
+def add_parser(commands):
+    root = commands.add_parser("pipe", help="project task inboxes and worker reports")
+    actions = root.add_subparsers(dest="pipe_action", required=True)
+    catalog = actions.add_parser("projects", help="Hop project registry")
+    catalog.add_argument("--hop", default=os.environ.get("AI_BOARD_HOP") or str(pipes.DEFAULT_HOP))
+    create = actions.add_parser("create", help="create a named pipe for a project")
+    create.add_argument("project")
+    create.add_argument("name")
+    overview = actions.add_parser("list", help="pipe status and optionally one inbox and outbox")
+    overview.add_argument("--project")
+    overview.add_argument("--selected", metavar="PIPE")
+    overview.add_argument("--known-detail", metavar="REVISION", help="omit selected detail when this revision matches")
+    actions.add_parser("invite", help="get the worker reference for a pipe").add_argument("pipe")
+    actions.add_parser("replace-worker", help="retire the current worker reference").add_argument("pipe")
+    assign = actions.add_parser("enqueue", help="send a task to one pipe")
+    assign.add_argument("pipe")
+    assign.add_argument("title")
+    input_options(assign)
+    actions.add_parser("attach", help="join a pipe and get worker instructions").add_argument("worker")
+    pick = actions.add_parser("claim", help="claim one task or return JSON null")
+    pick.add_argument("worker")
+    pick.add_argument("--wait", type=float, default=0, metavar="SECONDS", help="wait for work for up to 300 seconds")
+    actions.add_parser("current", help="recover the running task after a restart").add_argument("worker")
+    report = actions.add_parser("report", help="append a report for the claimed task and attempt")
+    report.add_argument("worker")
+    report.add_argument("task", type=int)
+    report.add_argument("attempt", type=int)
+    report.add_argument("kind", choices=pipes.REPORT_KINDS)
+    input_options(report)
+    reports = actions.add_parser("reports", help="read new reports in chronological order")
+    reports.add_argument("pipe")
+    reports.add_argument("--after", type=int, default=0, metavar="CURSOR")
+    reports.add_argument("--limit", type=int, default=25)
+    retry = actions.add_parser("retry", help="requeue a running or blocked task")
+    retry.add_argument("pipe")
+    retry.add_argument("task", type=int)
+    retry.add_argument("attempt", type=int)
+
+
+def read_body(args):
+    if args.text is not None:
+        return args.text
+    if args.file == "-":
+        return sys.stdin.read()
+    return Path(args.file).expanduser().read_text(encoding="utf-8")
+
+
+def worker_instructions(pipe, worker):
+    return f"""Attached to {pipe['name']} ({pipe['id']}) in project {pipe['project']}.
+Confirm that you are in the intended checkout for this project before working. Report a mismatch as blocked.
+Use the same AI Board command prefix and database as for attach.
+- `pipe claim {worker} --wait 60` claims one task, or returns null on timeout.
+- `pipe current {worker}` recovers the running task if you resume this worker.
+- `pipe report {worker} TASK ATTEMPT done --text 'Result and evidence'` submits the result.
+  Use the task's id and attempt. Other report kinds are progress and blocked. Use --file for longer reports.
+After a done or blocked report, claim the next task. When a wait returns null, tell the operator you are idle.
+"""
+
+
+def terminate_claim(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+def run(db, args):
+    action = args.pipe_action
+    if action == "attach":
+        return worker_instructions(pipes.attach(db, args.worker), args.worker).rstrip()
+    if action == "projects":
+        result = pipes.projects(db, args.hop)
+    elif action == "create":
+        result = pipes.create(db, args.project, args.name)
+    elif action == "list":
+        result = pipes.overview(db, args.project, args.selected, args.known_detail)
+    elif action == "invite":
+        result = dict(worker=pipes.invite(db, args.pipe))
+    elif action == "replace-worker":
+        result = pipes.replace_worker(db, args.pipe)
+    elif action == "enqueue":
+        result = pipes.enqueue(db, args.pipe, args.title, read_body(args))
+    elif action == "claim":
+        previous = signal.signal(signal.SIGTERM, terminate_claim)
+        try:
+            result = pipes.claim(db, args.worker, args.wait)
+        except KeyboardInterrupt:
+            raise SystemExit(130) from None
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+    elif action == "current":
+        result = pipes.current(db, args.worker)
+    elif action == "report":
+        result = pipes.report(db, args.worker, args.task, args.attempt, args.kind, read_body(args))
+    elif action == "reports":
+        result = pipes.reports(db, args.pipe, args.after, args.limit)
+    else:
+        result = pipes.retry(db, args.pipe, args.task, args.attempt)
+    return json.dumps(result, ensure_ascii=False, separators=(",", ":"))

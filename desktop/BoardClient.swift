@@ -1,0 +1,169 @@
+import Darwin
+import Foundation
+
+struct Project: Decodable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let scope: String
+    let path: String?
+    let available: Bool
+}
+
+struct ProjectCatalog: Decodable {
+    let projects: [Project]
+    let hopError: String?
+}
+
+struct ProjectPipe: Decodable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let queued: Int
+    let running: Int
+    let blocked: Int
+    let attachedAt: String?
+    let waiting: Bool
+
+    var status: String {
+        if running > 0 { return "Task claimed" }
+        if waiting { return "Waiting for work" }
+        if attachedAt == nil { return "Ready to attach" }
+        if queued > 0 { return "Needs a nudge" }
+        return "Attached"
+    }
+
+    var hasAttention: Bool { blocked > 0 || (queued > 0 && running == 0 && !waiting) }
+}
+
+struct PipeTask: Decodable, Identifiable, Equatable {
+    let id: Int
+    let title: String
+    let body: String
+    let status: String
+    let attempt: Int
+
+    var statusLine: String {
+        let label = "#\(id) · \(status.capitalized)"
+        return attempt > 1 ? "\(label) · Attempt \(attempt)" : label
+    }
+}
+
+struct PipeReport: Decodable, Identifiable, Equatable {
+    let id: Int
+    let taskId: Int
+    let title: String
+    let body: String
+    let kind: String
+    let attempt: Int
+    let at: Date
+
+    var statusLine: String {
+        let label = "#\(taskId) · \(kind.capitalized)"
+        let timestamp = at.formatted(date: .omitted, time: .shortened)
+        return attempt > 1 ? "\(label) · Attempt \(attempt) · \(timestamp)" : "\(label) · \(timestamp)"
+    }
+}
+
+struct PipeDetail: Decodable, Equatable {
+    let id: String
+    let worker: String
+    let tasks: [PipeTask]
+    let reports: [PipeReport]
+}
+
+struct ProjectSnapshot: Decodable, Equatable {
+    let pipes: [ProjectPipe]
+    let detailRevision: String?
+    var detail: PipeDetail?
+}
+
+struct CreatedPipe: Decodable {
+    let id: String
+}
+
+struct BoardError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+actor BoardClient {
+    private let python = URL(fileURLWithPath: "/usr/bin/python3")
+    private let cli = Bundle.main.url(forResource: "ai-board", withExtension: "pyz")
+    private let db: String
+
+    init() {
+        let args = CommandLine.arguments
+        let override = args.firstIndex(of: "--db").flatMap { args.dropFirst($0 + 1).first }
+        let path = override ?? ProcessInfo.processInfo.environment["AI_BOARD_PIPE_DB"]
+            ?? "~/.local/state/ai-board/pipes.db"
+        db = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path
+    }
+
+    func run(_ args: [String], input: String? = nil) throws -> Data {
+        guard let cli else { throw BoardError(message: "The bundled AI Board command is missing.") }
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = python
+        process.arguments = [cli.path, "--db", db, "pipe"] + args
+        process.standardOutput = output
+        process.standardError = output
+        let stdin = try input.map(inputHandle)
+        defer { try? stdin?.close() }
+        process.standardInput = stdin ?? FileHandle.nullDevice
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            let message = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw BoardError(message: message.isEmpty ? "The AI Board command failed." : message)
+        }
+        return data
+    }
+
+    private func inputHandle(_ text: String) throws -> FileHandle {
+        let template = FileManager.default.temporaryDirectory.appendingPathComponent("ai-board-input.XXXXXX")
+        var path = Array(template.path.utf8CString)
+        let descriptor = mkstemp(&path)
+        guard descriptor >= 0 else { throw BoardError(message: "Could not prepare the task text.") }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        guard unlink(path) == 0 else { throw BoardError(message: "Could not prepare the task text.") }
+        try handle.write(contentsOf: Data(text.utf8))
+        try handle.seek(toOffset: 0)
+        return handle
+    }
+
+    func read<T: Decodable>(_ type: T.Type, _ args: [String]) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            guard let date = formatter.date(from: raw) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid report timestamp.")
+            }
+            return date
+        }
+        return try decoder.decode(type, from: run(args))
+    }
+
+    nonisolated func workerPrompt(_ worker: String, project: Project) -> String {
+        let command = shellCommand(["attach", worker])
+        let location = project.path.map { " Hop lists its primary checkout at \(quote($0))." } ?? ""
+        return "Join this AI Board pipe as its worker for \(quote(project.id)).\(location) Confirm the intended project checkout before applying tasks. Run \(command) and follow the instructions it returns."
+    }
+
+    nonisolated func coordinatorPrompt(_ project: String) -> String {
+        let command = shellCommand(["list", "--project", project])
+        return "Coordinate this project in AI Board. Run \(command). Use the same command prefix with pipe enqueue PIPE TITLE --text BODY to assign work and pipe reports PIPE --after CURSOR to read results. Report results and decisions to the operator."
+    }
+
+    private nonisolated func shellCommand(_ args: [String]) -> String {
+        let values = [python.path, cli?.path ?? "ai-board", "--db", db, "pipe"] + args
+        return values.map(quote).joined(separator: " ")
+    }
+
+    private nonisolated func quote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+}

@@ -79,20 +79,24 @@ def transaction(db, write=False):
         raise
 
 
-def _version(db):
+def _version(db, application_id):
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if version == 0:
         if db.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
             raise ValueError("the file already contains a different SQLite database")
-    elif version != 1 or db.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
+    elif version != 1 or db.execute("PRAGMA application_id").fetchone()[0] != application_id:
         raise ValueError("unrecognized board database or schema version")
     return version
 
 
 def connect(path):
+    return connect_database(path, DEFAULT_DB.parent, APPLICATION_ID, SCHEMA)
+
+
+def connect_database(path, private_directory, application_id, schema):
     path = Path(path).expanduser().absolute()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if path.parent == DEFAULT_DB.parent:
+    if path.parent == private_directory:
         path.parent.chmod(0o700)
     descriptor = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     os.close(descriptor)
@@ -102,7 +106,7 @@ def connect(path):
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA foreign_keys=ON")
         with transaction(db):
-            _version(db)
+            _version(db, application_id)
         path.chmod(0o600)
         # Simultaneous first connections can get SQLITE_BUSY immediately when switching journal mode.
         deadline = time.monotonic() + 5
@@ -118,10 +122,10 @@ def connect(path):
             raise ValueError("the selected filesystem did not enable SQLite WAL")
         if db.execute("PRAGMA user_version").fetchone()[0] == 0:
             with transaction(db, write=True):
-                if _version(db) == 0:
-                    for statement in SCHEMA:
+                if _version(db, application_id) == 0:
+                    for statement in schema:
                         db.execute(statement)
-                    db.execute(f"PRAGMA application_id={APPLICATION_ID}")
+                    db.execute(f"PRAGMA application_id={application_id}")
                     db.execute("PRAGMA user_version=1")
     except BaseException:
         db.close()
