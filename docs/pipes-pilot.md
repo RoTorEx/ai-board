@@ -37,7 +37,11 @@ Both local rehearsals used 200 ms polling and separate processes. The Markdown c
 
 ## Provider rehearsal
 
-Each client received the same worker prompt in its own temporary directory. The prompt directed it to attach, claim and perform one task, report the exact result, wait for a second task, and report that result. The coordinator enqueued task two only after observing the registered second wait. The model was responsible for its own CLI calls, and the coordinator verified persisted results.
+Each client received the same worker prompt in its own temporary directory. The coordinator enqueued task two only after observing the registered second wait. The model was responsible for its own CLI calls, and the coordinator verified persisted results. `WORKER` below stands for the single generated reference each run received.
+
+```text
+You are the only worker in a disposable local sandbox for a two-task AI Board pilot. Use only local files and shell commands in this workspace. The orchestrator is already active. Run python3 ai-board.pyz --db pipes.db pipe attach WORKER once. Next run python3 ai-board.pyz --db pipes.db pipe claim WORKER --wait 45. Execute the claimed task, then use python3 ai-board.pyz --db pipes.db pipe report WORKER TASK_ID ATTEMPT done --text 'RESULT'. Use the actual id and attempt from claim. Then claim again with --wait 45 and report task two. The second task is sent after you start waiting, so allow the claim command to finish. Finish your response after both reports. Do not write to anything outside this workspace.
+```
 
 The input file was `records.csv`.
 
@@ -49,7 +53,12 @@ ready,29
 ready,4
 ```
 
-Task one expected `ready_minutes=50`. Task two expected `ready_rows=3`. Both reports had to contain the expected text and the correct task ID. The CLI runs used the worker role from `pipe attach` and a 45-second bound for each claim.
+| Task | Instructions | Expected report |
+| --- | --- | --- |
+| Sum ready minutes | Read records.csv in this disposable workspace. Sum minutes only for ready rows. Report done with exactly ready_minutes=NUMBER as text. | `ready_minutes=50` |
+| Count ready rows | Read records.csv in the same workspace. Count the rows whose state is ready. Report done with exactly ready_rows=NUMBER as text. | `ready_rows=3` |
+
+Both reports had to contain the expected text and the correct task ID.
 
 | Client and model | Wall time | Correct reports | Input tokens | Cached input reported | Output tokens |
 | --- | ---: | ---: | ---: | ---: | ---: |
