@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-08
+
 - Connect multiple named agent sessions to one pipe and show the session that took each task.
 - Add task status menus, creation details, and reports grouped under their tasks.
 - Add the Paper Cut app icon to the macOS bundle.
