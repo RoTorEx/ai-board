@@ -183,3 +183,5 @@ In the current CLI, `pipe enqueue --draft`, `pipe edit-draft PIPE TASK TITLE` an
 [Pilot decision and measurements](docs/pipes-pilot.md)
 
 [Agent workflow study and model matrix](docs/agent-workflow-benchmark.md)
+
+[Agent handoff format benchmark and Markdown template](docs/benchmarks/agent-handoff-2026-12-08/report.md)

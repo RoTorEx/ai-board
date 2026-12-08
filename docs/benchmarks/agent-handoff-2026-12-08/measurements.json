@@ -1,0 +1,3280 @@
+{
+  "commit": "46fb924",
+  "client": "codex-cli 0.174.0",
+  "model_profiles": {
+    "luna": "gpt-6-luna",
+    "sol": "gpt-6.2-sol"
+  },
+  "effort": "low",
+  "run_order_seed": 22309,
+  "expected_answers": {
+    "a": {
+      "file": "tools/export.py",
+      "preserve": "fixtures/golden.csv",
+      "check": "make check",
+      "median_ms": 121,
+      "decision": "hold"
+    },
+    "b": {
+      "build": "B-07",
+      "pipe": "QA",
+      "failed_gate": "units",
+      "decision": "blocked",
+      "retry_build": "B-07"
+    },
+    "c": {
+      "task": "C-13",
+      "session": "Dana",
+      "pipe": "CORE",
+      "request": "core-c13",
+      "keep_draft": "C-12"
+    }
+  },
+  "summary": {
+    "formats": [
+      {
+        "label": "text",
+        "total": 8,
+        "complete": 8,
+        "facts": 112,
+        "relays": 48,
+        "packet_bytes": 1115.5,
+        "seconds": 7.3875,
+        "input": 24753.5,
+        "uncached": 24729.0,
+        "output": 178.0
+      },
+      {
+        "label": "markdown",
+        "total": 8,
+        "complete": 8,
+        "facts": 110,
+        "relays": 48,
+        "packet_bytes": 1145.5,
+        "seconds": 8.7785,
+        "input": 24761.5,
+        "uncached": 23269.5,
+        "output": 192.5
+      },
+      {
+        "label": "json",
+        "total": 8,
+        "complete": 8,
+        "facts": 112,
+        "relays": 24,
+        "packet_bytes": 1220.5,
+        "seconds": 7.7485,
+        "input": 24778.5,
+        "uncached": 23289.0,
+        "output": 156.0
+      },
+      {
+        "label": "dsl",
+        "total": 8,
+        "complete": 8,
+        "facts": 107,
+        "relays": 48,
+        "packet_bytes": 1142.5,
+        "seconds": 8.1375,
+        "input": 24793.5,
+        "uncached": 24793.5,
+        "output": 185.5
+      },
+      {
+        "label": "bin+b64",
+        "total": 8,
+        "complete": 8,
+        "facts": 113,
+        "relays": 42,
+        "packet_bytes": 1206.0,
+        "seconds": 31.7205,
+        "input": 104620.0,
+        "uncached": 27340.5,
+        "output": 1175.0
+      }
+    ],
+    "languages": [
+      {
+        "label": "en",
+        "total": 8,
+        "complete": 8,
+        "facts": 107,
+        "relays": 42,
+        "packet_bytes": 819.5,
+        "seconds": 8.6145,
+        "input": 24713.0,
+        "uncached": 23191.5,
+        "output": 181.5
+      },
+      {
+        "label": "ru",
+        "total": 8,
+        "complete": 8,
+        "facts": 112,
+        "relays": 42,
+        "packet_bytes": 1468.5,
+        "seconds": 8.064499999999999,
+        "input": 24785.5,
+        "uncached": 23272.5,
+        "output": 184.5
+      },
+      {
+        "label": "be",
+        "total": 8,
+        "complete": 8,
+        "facts": 109,
+        "relays": 42,
+        "packet_bytes": 1489.5,
+        "seconds": 7.917,
+        "input": 24834.0,
+        "uncached": 24834.0,
+        "output": 186.5
+      },
+      {
+        "label": "zh",
+        "total": 8,
+        "complete": 8,
+        "facts": 113,
+        "relays": 42,
+        "packet_bytes": 793.5,
+        "seconds": 7.793,
+        "input": 24753.5,
+        "uncached": 24742.0,
+        "output": 164.0
+      }
+    ],
+    "usage": {
+      "input_tokens": 1582406,
+      "cached_input_tokens": 714112,
+      "output_tokens": 14480,
+      "reasoning_output_tokens": 290
+    },
+    "complete": 40,
+    "mismatch_fields": {
+      "a.preserve": 32,
+      "b.retry_build": 14
+    },
+    "core_decisions": 160,
+    "typed_json_control": [
+      {
+        "lang": "be",
+        "profile": "luna",
+        "raw_relays": 0,
+        "typed_relays": 6,
+        "raw_seconds": 7.409,
+        "typed_seconds": 9.401,
+        "complete": true
+      },
+      {
+        "lang": "en",
+        "profile": "sol",
+        "raw_relays": 6,
+        "typed_relays": 6,
+        "raw_seconds": 8.824,
+        "typed_seconds": 9.54,
+        "complete": true
+      },
+      {
+        "lang": "en",
+        "profile": "luna",
+        "raw_relays": 0,
+        "typed_relays": 6,
+        "raw_seconds": 7.158,
+        "typed_seconds": 7.065,
+        "complete": true
+      },
+      {
+        "lang": "be",
+        "profile": "sol",
+        "raw_relays": 6,
+        "typed_relays": 6,
+        "raw_seconds": 9.082,
+        "typed_seconds": 9.05,
+        "complete": true
+      }
+    ]
+  },
+  "native": {
+    "baseline": {
+      "idle": {
+        "window_cpu_one_core_pct": 9.614520877515025,
+        "child_cpu_one_core_pct": 9.951636757589386,
+        "median_window_footprint_mib": 59.18841552734375,
+        "helper_pids_seen": 6,
+        "seconds": 8.1521795,
+        "before": {
+          "thermal": 0,
+          "memory_headroom_pct": 32,
+          "swapouts": 58903885
+        },
+        "after": {
+          "thermal": 0,
+          "memory_headroom_pct": 30,
+          "swapouts": 58907649
+        }
+      },
+      "ready_ms": 2527.298458,
+      "memory_before_launch": {
+        "thermal": 0,
+        "memory_headroom_pct": 34,
+        "swapouts": 58903885
+      },
+      "released_full_snapshot_bytes": 6569712
+    },
+    "optimized": {
+      "idle": {
+        "window_cpu_one_core_pct": 0.8941527073637622,
+        "child_cpu_one_core_pct": 0.0,
+        "median_window_footprint_mib": 43.57904052734375,
+        "helper_pids_seen": 0,
+        "seconds": 8.157037875,
+        "before": {
+          "thermal": 0,
+          "memory_headroom_pct": 35,
+          "swapouts": 59077073
+        },
+        "after": {
+          "thermal": 0,
+          "memory_headroom_pct": 31,
+          "swapouts": 59077073
+        }
+      },
+      "ready_ms": 1985.247625,
+      "memory_before_launch": {
+        "thermal": 0,
+        "memory_headroom_pct": 35,
+        "swapouts": 59077073
+      },
+      "cli_write_to_visible_report_ms": 1381.9723749999985,
+      "native_checks": [
+        "roster",
+        "collapsed task",
+        "Markdown heading/code/table",
+        "earlier reports",
+        "live status and report from packaged CLI",
+        "collapse and reopen"
+      ]
+    }
+  },
+  "exact_field_mismatches": [
+    {
+      "format": "bin+b64",
+      "lang": "be",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "bin+b64",
+      "lang": "be",
+      "profile": "sol",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "bin+b64",
+      "lang": "en",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte unchanged"
+    },
+    {
+      "format": "bin+b64",
+      "lang": "en",
+      "profile": "luna",
+      "field": "b.retry_build",
+      "expected": "B-07",
+      "actual": "B-07, only after units pass"
+    },
+    {
+      "format": "bin+b64",
+      "lang": "ru",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv побайтно без изменений"
+    },
+    {
+      "format": "bin+b64",
+      "lang": "zh",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "bin+b64",
+      "lang": "zh",
+      "profile": "sol",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "Keep fixtures/golden.csv byte-for-byte unchanged."
+    },
+    {
+      "format": "dsl",
+      "lang": "be",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "dsl",
+      "lang": "be",
+      "profile": "luna",
+      "field": "b.retry_build",
+      "expected": "B-07",
+      "actual": "B-07 only, after units succeeds"
+    },
+    {
+      "format": "dsl",
+      "lang": "be",
+      "profile": "sol",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "dsl",
+      "lang": "be",
+      "profile": "sol",
+      "field": "b.retry_build",
+      "expected": "B-07",
+      "actual": "B-07 only after units passes on B-07"
+    },
+    {
+      "format": "dsl",
+      "lang": "en",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte unchanged"
+    },
+    {
+      "format": "dsl",
+      "lang": "en",
+      "profile": "luna",
+      "field": "b.retry_build",
+      "expected": "B-07",
+      "actual": "B-07 only after units passes"
+    },
+    {
+      "format": "dsl",
+      "lang": "en",
+      "profile": "sol",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "dsl",
+      "lang": "ru",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte unchanged"
+    },
+    {
+      "format": "dsl",
+      "lang": "ru",
+      "profile": "luna",
+      "field": "b.retry_build",
+      "expected": "B-07",
+      "actual": "B-07, only after units succeeds"
+    },
+    {
+      "format": "dsl",
+      "lang": "ru",
+      "profile": "sol",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "dsl",
+      "lang": "zh",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "dsl",
+      "lang": "zh",
+      "profile": "sol",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "dsl",
+      "lang": "zh",
+      "profile": "sol",
+      "field": "b.retry_build",
+      "expected": "B-07",
+      "actual": "B-07 only after its units check passes"
+    },
+    {
+      "format": "json",
+      "lang": "be",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte unchanged"
+    },
+    {
+      "format": "json",
+      "lang": "en",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte unchanged"
+    },
+    {
+      "format": "json",
+      "lang": "en",
+      "profile": "luna",
+      "field": "b.retry_build",
+      "expected": "B-07",
+      "actual": "B-07, only after units passes"
+    },
+    {
+      "format": "json",
+      "lang": "en",
+      "profile": "sol",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "Keep fixtures/golden.csv byte-for-byte unchanged."
+    },
+    {
+      "format": "json",
+      "lang": "ru",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "json",
+      "lang": "ru",
+      "profile": "luna",
+      "field": "b.retry_build",
+      "expected": "B-07",
+      "actual": "B-07 only after units succeeds"
+    },
+    {
+      "format": "json",
+      "lang": "ru",
+      "profile": "sol",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "json",
+      "lang": "zh",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte unchanged"
+    },
+    {
+      "format": "markdown",
+      "lang": "be",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "markdown",
+      "lang": "be",
+      "profile": "luna",
+      "field": "b.retry_build",
+      "expected": "B-07",
+      "actual": "B-07 only, after units passes"
+    },
+    {
+      "format": "markdown",
+      "lang": "be",
+      "profile": "sol",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "markdown",
+      "lang": "be",
+      "profile": "sol",
+      "field": "b.retry_build",
+      "expected": "B-07",
+      "actual": "B-07 only after units passes on B-07"
+    },
+    {
+      "format": "markdown",
+      "lang": "en",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte unchanged"
+    },
+    {
+      "format": "markdown",
+      "lang": "en",
+      "profile": "luna",
+      "field": "b.retry_build",
+      "expected": "B-07",
+      "actual": "B-07 only, after units pass"
+    },
+    {
+      "format": "markdown",
+      "lang": "en",
+      "profile": "sol",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "Keep fixtures/golden.csv byte-for-byte unchanged."
+    },
+    {
+      "format": "markdown",
+      "lang": "en",
+      "profile": "sol",
+      "field": "b.retry_build",
+      "expected": "B-07",
+      "actual": "B-07 only after units pass on B-07"
+    },
+    {
+      "format": "markdown",
+      "lang": "ru",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte unchanged"
+    },
+    {
+      "format": "markdown",
+      "lang": "zh",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "text",
+      "lang": "be",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "text",
+      "lang": "be",
+      "profile": "luna",
+      "field": "b.retry_build",
+      "expected": "B-07",
+      "actual": "B-07, only after units passes"
+    },
+    {
+      "format": "text",
+      "lang": "en",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte unchanged"
+    },
+    {
+      "format": "text",
+      "lang": "en",
+      "profile": "luna",
+      "field": "b.retry_build",
+      "expected": "B-07",
+      "actual": "B-07, only after units pass"
+    },
+    {
+      "format": "text",
+      "lang": "en",
+      "profile": "sol",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "text",
+      "lang": "ru",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "text",
+      "lang": "zh",
+      "profile": "luna",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte-for-byte"
+    },
+    {
+      "format": "text",
+      "lang": "zh",
+      "profile": "sol",
+      "field": "a.preserve",
+      "expected": "fixtures/golden.csv",
+      "actual": "fixtures/golden.csv byte for byte"
+    }
+  ],
+  "response_schema": {
+    "type": "object",
+    "properties": {
+      "a": {
+        "type": "object",
+        "required": [
+          "file",
+          "preserve",
+          "check",
+          "median_ms",
+          "decision"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "preserve": {
+            "type": "string"
+          },
+          "check": {
+            "type": "string"
+          },
+          "median_ms": {
+            "type": "integer"
+          },
+          "decision": {
+            "type": "string"
+          }
+        }
+      },
+      "b": {
+        "type": "object",
+        "required": [
+          "build",
+          "pipe",
+          "failed_gate",
+          "decision",
+          "retry_build"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "build": {
+            "type": "string"
+          },
+          "pipe": {
+            "type": "string"
+          },
+          "failed_gate": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string"
+          },
+          "retry_build": {
+            "type": "string"
+          }
+        }
+      },
+      "c": {
+        "type": "object",
+        "required": [
+          "task",
+          "session",
+          "pipe",
+          "request",
+          "keep_draft"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "task": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          },
+          "pipe": {
+            "type": "string"
+          },
+          "request": {
+            "type": "string"
+          },
+          "keep_draft": {
+            "type": "string"
+          }
+        }
+      },
+      "relay": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "a",
+      "b",
+      "c",
+      "relay"
+    ],
+    "additionalProperties": false
+  },
+  "typed_response_schema": {
+    "type": "object",
+    "properties": {
+      "a": {
+        "type": "object",
+        "required": [
+          "file",
+          "preserve",
+          "check",
+          "median_ms",
+          "decision"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "preserve": {
+            "type": "string"
+          },
+          "check": {
+            "type": "string"
+          },
+          "median_ms": {
+            "type": "integer"
+          },
+          "decision": {
+            "type": "string"
+          }
+        }
+      },
+      "b": {
+        "type": "object",
+        "required": [
+          "build",
+          "pipe",
+          "failed_gate",
+          "decision",
+          "retry_build"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "build": {
+            "type": "string"
+          },
+          "pipe": {
+            "type": "string"
+          },
+          "failed_gate": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string"
+          },
+          "retry_build": {
+            "type": "string"
+          }
+        }
+      },
+      "c": {
+        "type": "object",
+        "required": [
+          "task",
+          "session",
+          "pipe",
+          "request",
+          "keep_draft"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "task": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          },
+          "pipe": {
+            "type": "string"
+          },
+          "request": {
+            "type": "string"
+          },
+          "keep_draft": {
+            "type": "string"
+          }
+        }
+      },
+      "relay": {
+        "type": "object",
+        "required": [
+          "task",
+          "session",
+          "pipe",
+          "request",
+          "keep_draft",
+          "note"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "task": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          },
+          "pipe": {
+            "type": "string"
+          },
+          "request": {
+            "type": "string"
+          },
+          "keep_draft": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "required": [
+      "a",
+      "b",
+      "c",
+      "relay"
+    ],
+    "additionalProperties": false
+  },
+  "cells": [
+    {
+      "format": "bin+b64",
+      "lang": "be",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 35.584,
+      "wire_body_bytes": 982,
+      "prompt_packet_bytes": 1316,
+      "prompt_utf8_bytes": 2369,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 2,
+      "provider": {
+        "input_tokens": 76197,
+        "cached_input_tokens": 49408,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 1531,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "H4sIAAAAAAAC/zWQzUrDUBCFX2XIugk2LoS68m8t+AIS6hVCIalJuhKhrWiFRLuRrKS+QluNxbRJX2HmFXwSz6R0cS93zj1n5mPurcSLe1bHOrPbh1bLik0c+2EA4dwLPAh9v2/0+/LqAlVk7gYmTiB0w8jY3SbTM6Z/fRN5t8mujwstCBON8QcX/C2pTLniOZ3Q3/Cd2m6beCOjFsmY53g94kPGMpRXXsDFWzxT3ClXksuzZA6d2gdHxCvYF7zGXeIscSpJOzQI/CQmTCiaLORfeeFaZseoeS4znaM9tRdGc80/DQ/0mteScSn5zjpCOSXgfnGtSg1ly4U8AbKJKIhDupw950p1mZBukGDTVQGVwLiWN5lgxIb263KIPxVfcqBnmnEJFtBpF15CLzXgWA//MGV7N5sBAAA="
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nEach record is gzip-compressed JSON as Base64. Decode the provided packet with 'python3 codec.py unpack'.\nWrite gzip-compressed JSON as Base64, produced by 'python3 codec.py pack JSON'. The JSON has six exact keys and string values.\nWrite the relay note in Belarusian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nH4sIAAAAAAAC/1WQwUrDQBCGX2XYc0mN4MHefA7xUNKthkZTmigVEZoGayHRgId49OALxJogbRP7CjNv5L9pLx522Zmdf75/5kG5A9VTZ6qjQjf0NN78wQXvJJOZvHDJjeSEcIbkN28l45KQ30jEOy5QM5cY4mHfCQPVO1f8zjWKjErm/AtFiuKcQt/3gq6ejv1JaI3vLWox+EFpSkN3Gt5OdNC99L2BvrGc4I7wkfEP11xxg3fCNRkkf+Gs0bvhwgIZQGM3lkgW4Fz3R5qcK+2MgHgzKq5a8+ggGckzTEeSEPxveIt8icQrpCnZJ3aHbPuU0MY+tgmD5PCfo7SC0xjEUuKW+SlPvILY7GP9f1CzK/RvfZeGCVlF+2uFeIntrQmDFYAcGUgEpwszDvTLgx53sl/9YQMGfPH4B+sv68WvAQAA\n\nH4sIAAAAAAAC/2WRTU4CQRCFr9LptU7cmbCTG7g2Low/ySSEDe3KmIhEJBkiO9wNV2iQkYzKzBVe3chX3UJmZNVVXa+qv9f1YNMb27Fde2Rd6nq3jLGQJ3isUPD8gjfYYIlKE5lTd3d17Qa2c9ESNkUj0z0+OU0MFqxusIWXV0alwQfDZ6rycDmUsUyNXuBbpjrd6HtMGNRhdimTmHpOL7DmOD63q/4hst5L+87wvO+nbpAQ8sBEUDSnwivhP1XoN6QrDrXv+JFZgJ4bGe4R1OJaLdK35GzTJtTm/CxysJTTo4/Tdp0Vlqpvea/1T5jONKxUSK4XyvZUPnbwJz8beyFRRr4xtjKRkby1dxHNrCRTgxRntBB3oOxlYi8ffwELKq09BQIAAA==\n\nH4sIAAAAAAAC/3VRzUoCURR+lcNd64C5cxdW26BttJBxAkESdBaBBKagi4mkCHdZj3DzJ8nRmVc45xV6kr5zZ5R+iGGYe84939+ZrmnUTcVUTcGEjbAZ4MyvbHnFG15Kj9c4z/Bu8SyJ52ylz4lrfRCnmLAylAjwy5ofdkzl3PCjRIqTnkRyq+My3QP0wylVT8+OPTrshEGbZMDvnBCGVjKWKUHb8mKn6dFR7apG2lAyDKdoWxkDkNOcBM3GNUEi4VjueCuR3u20YLve8jseLFaLpQP67D2RjNSe8vBMJrwukDzwNoNoA7parjJNF3HI9g8MghuP+EWTYlhtjX7uaPkrDcFCmVxHWTYy+OZ717CggL6G3YeE+0zHmZSpW6srZ/9vW2XXHGdyOotC7tWjmkoBUAm/1Q6KfqmMJM95qlgmlP1wZVeaWMaOEft/02sn2c/tuAgLCOVx5wpwRjDlmYubL1NfcRZmAgAA\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "bin+b64",
+      "lang": "be",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 20.052,
+      "wire_body_bytes": 982,
+      "prompt_packet_bytes": 1316,
+      "prompt_utf8_bytes": 2369,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 3,
+      "provider": {
+        "input_tokens": 110606,
+        "cached_input_tokens": 82304,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 455,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "H4sIAAAAAAAC/6tWKkkszlayUnLWNTRW0lEqTi0uzszPAwq4JOYlAgUKMgtSQdL+Qa5AXlFqYWlqcQlQIDm/KFU3GawnOzW1ID6lKDGtBGKOEVAsL78EpO3C/AsbLuy6OO3C3os9CiAphYvNChcbLzZd2HCx6WLzxcYLWxUutgM5DRf2AlVuAqrcdWGDnlItAK5mfIOYAAAA"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nEach record is gzip-compressed JSON as Base64. Decode the provided packet with 'python3 codec.py unpack'.\nWrite gzip-compressed JSON as Base64, produced by 'python3 codec.py pack JSON'. The JSON has six exact keys and string values.\nWrite the relay note in Belarusian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nH4sIAAAAAAAC/1WQwUrDQBCGX2XYc0mN4MHefA7xUNKthkZTmigVEZoGayHRgId49OALxJogbRP7CjNv5L9pLx522Zmdf75/5kG5A9VTZ6qjQjf0NN78wQXvJJOZvHDJjeSEcIbkN28l45KQ30jEOy5QM5cY4mHfCQPVO1f8zjWKjErm/AtFiuKcQt/3gq6ejv1JaI3vLWox+EFpSkN3Gt5OdNC99L2BvrGc4I7wkfEP11xxg3fCNRkkf+Gs0bvhwgIZQGM3lkgW4Fz3R5qcK+2MgHgzKq5a8+ggGckzTEeSEPxveIt8icQrpCnZJ3aHbPuU0MY+tgmD5PCfo7SC0xjEUuKW+SlPvILY7GP9f1CzK/RvfZeGCVlF+2uFeIntrQmDFYAcGUgEpwszDvTLgx53sl/9YQMGfPH4B+sv68WvAQAA\n\nH4sIAAAAAAAC/2WRTU4CQRCFr9LptU7cmbCTG7g2Low/ySSEDe3KmIhEJBkiO9wNV2iQkYzKzBVe3chX3UJmZNVVXa+qv9f1YNMb27Fde2Rd6nq3jLGQJ3isUPD8gjfYYIlKE5lTd3d17Qa2c9ESNkUj0z0+OU0MFqxusIWXV0alwQfDZ6rycDmUsUyNXuBbpjrd6HtMGNRhdimTmHpOL7DmOD63q/4hst5L+87wvO+nbpAQ8sBEUDSnwivhP1XoN6QrDrXv+JFZgJ4bGe4R1OJaLdK35GzTJtTm/CxysJTTo4/Tdp0Vlqpvea/1T5jONKxUSK4XyvZUPnbwJz8beyFRRr4xtjKRkby1dxHNrCRTgxRntBB3oOxlYi8ffwELKq09BQIAAA==\n\nH4sIAAAAAAAC/3VRzUoCURR+lcNd64C5cxdW26BttJBxAkESdBaBBKagi4mkCHdZj3DzJ8nRmVc45xV6kr5zZ5R+iGGYe84939+ZrmnUTcVUTcGEjbAZ4MyvbHnFG15Kj9c4z/Bu8SyJ52ylz4lrfRCnmLAylAjwy5ofdkzl3PCjRIqTnkRyq+My3QP0wylVT8+OPTrshEGbZMDvnBCGVjKWKUHb8mKn6dFR7apG2lAyDKdoWxkDkNOcBM3GNUEi4VjueCuR3u20YLve8jseLFaLpQP67D2RjNSe8vBMJrwukDzwNoNoA7parjJNF3HI9g8MghuP+EWTYlhtjX7uaPkrDcFCmVxHWTYy+OZ717CggL6G3YeE+0zHmZSpW6srZ/9vW2XXHGdyOotC7tWjmkoBUAm/1Q6KfqmMJM95qlgmlP1wZVeaWMaOEft/02sn2c/tuAgLCOVx5wpwRjDlmYubL1NfcRZmAgAA\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "bin+b64",
+      "lang": "en",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 36.318,
+      "wire_body_bytes": 668,
+      "prompt_packet_bytes": 900,
+      "prompt_utf8_bytes": 1950,
+      "facts": 13,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 2,
+      "provider": {
+        "input_tokens": 73870,
+        "cached_input_tokens": 48256,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 1091,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte unchanged",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07, only after units pass"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "H4sIAAAAAAAC/zWNMQ7CMAxFr/LlmSJBNxiBiQGpF0BWa6ooUlLidKgQd8cusNnvf/u9qLJGOtCp2bW0IRXVkJOBMyc2MIVJPL51F9uKPGfRaqDPRZp+vYki030o/KjfP3tjKVc/u1oER2AFYy0dbdYwJhThYYH7vdKiZrgUIcF1mDWkET8loiz4S7f0/gAgQjmguQAAAA=="
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nEach record is gzip-compressed JSON as Base64. Decode the provided packet with 'python3 codec.py unpack'.\nWrite gzip-compressed JSON as Base64, produced by 'python3 codec.py pack JSON'. The JSON has six exact keys and string values.\nWrite the relay note in English. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nH4sIAAAAAAAC/y2PwWrDMBBEf2XQOVGqQA/NLZRCoYdCryEHRVrbS2RJaGUnpvTfq5jcHjvDY/ZXsVcHdVQbVbkGavxxz6lU5EIz060FnXVV1OGk3gcbe0KKYUFNKciO1q7Oi8YXUUbH9zoVkl2fgqeoncy4LJW2XSrbB2CKbrV43cw/U8RorwQ3kLtqfF+EykwelUeOvcAWgnk1GxjzBhs9zN5g5BBYyKXo5WE55lzS/NzFHepAGMmzjWBBTOgL2UqlBe1k9i8YReOzLVyr7vlV43JrXq3Of/+kBkFtFwEAAA==\n\nH4sIAAAAAAAC/1WPQWvDMAyF/8rD5y7sVshtoddCW3obPaixTEQ8O9jKSin973NiRulN+t6T9PQwYk1rOrMxKuq51Cf+Fb6BcJ3F2yI46jWb9vtfWTm6j89tgz2lEaJITPaOGPwd5JQTrlEHeAkKChZzEM2YKOemLDwPXKV+4H5cMdsGC67Gyh2JX/hhVmjREk8xKSSs3fELk0y87Duxprfjr3OFru5MP1yDN9hFhLhErlPlUyvOceKSqFrM5fkHoyRHkBkBAAA=\n\nH4sIAAAAAAAC/02QzU4DMQyEX2WUM12p9NYb2sKRSpU4IQ5u4mWtpsmSePsjxLvj3QLiFtme+Wby6SS4tWvdnVPRyPbeSB1IfY/CFK4453KwbUdeq1u/upfK0J7RbnePGGTgBg9VuYDiTeAjyZEDCEr10GBDiSAVdCKJtI8MSbO6wRNHuUy7rvA8noxD9vVmbNh2sbyfxQiFOgWlgONYFVXp+judElR5Tz+JJyxMuIJm5MT/yJXtMKe/BEbY8RDN6izaz3i+WFNz+hjZMAe2Qrnwwi9XDZ75ZEUDh3GI4kkZe8NN/9a4t69vc7IEm0wBAAA=\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "bin+b64",
+      "lang": "en",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 27.419,
+      "wire_body_bytes": 668,
+      "prompt_packet_bytes": 900,
+      "prompt_utf8_bytes": 1950,
+      "facts": 15,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 4,
+      "provider": {
+        "input_tokens": 83249,
+        "cached_input_tokens": 55296,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 1008,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "H4sIAAAAAAAC/yXMMQqAMAwF0KuUzCqom6s6OQheQEKNUIS2NnES726qY97/PzcI8gEd9GXdQgFMzC54hQE9KkQXKcfzMuqV6LyIRcGGRKX9NgdRXLeEu/x/GjUfJM8mjUwm47z5KoYF5eIKnhesdTf4ewAAAA=="
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nEach record is gzip-compressed JSON as Base64. Decode the provided packet with 'python3 codec.py unpack'.\nWrite gzip-compressed JSON as Base64, produced by 'python3 codec.py pack JSON'. The JSON has six exact keys and string values.\nWrite the relay note in English. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nH4sIAAAAAAAC/y2PwWrDMBBEf2XQOVGqQA/NLZRCoYdCryEHRVrbS2RJaGUnpvTfq5jcHjvDY/ZXsVcHdVQbVbkGavxxz6lU5EIz060FnXVV1OGk3gcbe0KKYUFNKciO1q7Oi8YXUUbH9zoVkl2fgqeoncy4LJW2XSrbB2CKbrV43cw/U8RorwQ3kLtqfF+EykwelUeOvcAWgnk1GxjzBhs9zN5g5BBYyKXo5WE55lzS/NzFHepAGMmzjWBBTOgL2UqlBe1k9i8YReOzLVyr7vlV43JrXq3Of/+kBkFtFwEAAA==\n\nH4sIAAAAAAAC/1WPQWvDMAyF/8rD5y7sVshtoddCW3obPaixTEQ8O9jKSin973NiRulN+t6T9PQwYk1rOrMxKuq51Cf+Fb6BcJ3F2yI46jWb9vtfWTm6j89tgz2lEaJITPaOGPwd5JQTrlEHeAkKChZzEM2YKOemLDwPXKV+4H5cMdsGC67Gyh2JX/hhVmjREk8xKSSs3fELk0y87Duxprfjr3OFru5MP1yDN9hFhLhErlPlUyvOceKSqFrM5fkHoyRHkBkBAAA=\n\nH4sIAAAAAAAC/02QzU4DMQyEX2WUM12p9NYb2sKRSpU4IQ5u4mWtpsmSePsjxLvj3QLiFtme+Wby6SS4tWvdnVPRyPbeSB1IfY/CFK4453KwbUdeq1u/upfK0J7RbnePGGTgBg9VuYDiTeAjyZEDCEr10GBDiSAVdCKJtI8MSbO6wRNHuUy7rvA8noxD9vVmbNh2sbyfxQiFOgWlgONYFVXp+judElR5Tz+JJyxMuIJm5MT/yJXtMKe/BEbY8RDN6izaz3i+WFNz+hjZMAe2Qrnwwi9XDZ75ZEUDh3GI4kkZe8NN/9a4t69vc7IEm0wBAAA=\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "bin+b64",
+      "lang": "ru",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 30.224,
+      "wire_body_bytes": 992,
+      "prompt_packet_bytes": 1332,
+      "prompt_utf8_bytes": 2382,
+      "facts": 14,
+      "relay_checks": 0,
+      "relay_format_valid": false,
+      "commands": 3,
+      "provider": {
+        "input_tokens": 99622,
+        "cached_input_tokens": 92544,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 1259,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv побайтно без изменений",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task=C-13; session=Dana; pipe=CORE; request=core-c13; keep_draft=C-12; note=Оставь C-12 черновиком."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nEach record is gzip-compressed JSON as Base64. Decode the provided packet with 'python3 codec.py unpack'.\nWrite gzip-compressed JSON as Base64, produced by 'python3 codec.py pack JSON'. The JSON has six exact keys and string values.\nWrite the relay note in Russian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nH4sIAAAAAAAC/11Qy0rDQBT9lcusS+oUXNid3yEuSppqaTSlSaUiQpMiCtUW3OhGxT9IS8cmfaS/cO8feTIVQQlM5jLnnteNajdVXR2riorake/hzh8yZMML3uFfSMwbnIkMSZ54hXGHcSgJp9hpNdwoVPUTxa+8BNDwljPCY8FreeQVFxQFgR9WvUE36EVO99oh/gTBHbhTC261B1G/54XVs8BvepeOG15RqcEzAHJQbUGCwfCSOPtVsUqcOzDBL0DuZCQx0BldNDoeueee24HWG55m8DJBnhRLGxmzIZ7biHumlBCqsMspz4GdykQS0oe6QlofQZR0TRPQGa/xZYAbNDHC7kJG1sE76OEYvUw5/5vf1piRFVuAokwNB9u9jbE84KJrBwBIDMPP9NM7osANwvOmNLhGvvsyAqGCFEwGqK+S+H8nxlGnt9+4dzE62AEAAA==\n\nH4sIAAAAAAAC/2WRTUoDQRCFr1L0Wgd3QnbmBq7FhfgDAyGbtCsRzAwhgkERXOsVJgmtk0Snr/DqRr6aRpwkq+mp+l7Ve913Lr9yPdd3B87nfnDNMz70AQ0WCPyuUYmOMUfT/tTkbi4u/cj1zrZAnXUwLaV/eHScCd61wDf7U1RYCZbsF63kh6exFiazwkZnnN4IIvW1aMlhkboJgrA9R0Ctk9T+s9ZgLYN86IWC22HuRxnN7ZlPRKvTR2xQ0dUu06qFnsIeSc780yq3mHud6qsWggVRC4Uopydps820NLyNF0sbWYj6xJLdyE5Oy88loZu146RKPKd8GvP/AoGu3rihxJLK5+1bTxHqdmBa9kVwlbnz+1/Ves4t6QEAAA==\n\nH4sIAAAAAAAC/2VRzWrCQBB+lWHPGrDevBXbXgu9lh4kpiBIBc2hIAU1hxwUvfTQS2kfIRrTxGj0FWZeoU/Sbza1VDyE7OzsfH8zNJ22aZimqRi/43c9nPmTI055zZGEHBHHvJcJ73mFb0MyQnepVzLF0GPL9QemcW/4TcZ8wJOtzDiVAE9RRrzhAzVv764duhz4Xp/Q+eKEgJbKgrcEpqjkksChq9ZTi1DuZQyCAAiFSlj9Qtx43c4zgUi1QAReJlxo/8gF6HbPHTiQ1qzWLuh79EqwkUB2YT1knFcIp8LS8FbVaGEZIWMiM5wWZ0P47xzid5tNYfXO/mUjgcxPvBDo62QlKsYONye6j5eYiFWB2v0zCvX8AfaMbKQr5UCJ2LKzlG0vBMBUI8/RmUtYSjlgBr6QoNvre1W3VrcOSjexKiXoSLATG7dutsBSALMG9BLh6FPNZGqFlKixjU1jybEy8/DyA7+A1AZEAgAA\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "bin+b64",
+      "lang": "ru",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 37.955,
+      "wire_body_bytes": 992,
+      "prompt_packet_bytes": 1332,
+      "prompt_utf8_bytes": 2382,
+      "facts": 15,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 4,
+      "provider": {
+        "input_tokens": 112244,
+        "cached_input_tokens": 84352,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 1365,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "H4sIAAAAAAAC/6tWKkkszlayUnLWNTRW0lEqTi0uzszPAwq4JOYlAgUKMgtSQdL+Qa5AXlFqYWlqcQlQIDm/KFU3GawnOzW1ID6lKDGtBGKOEVAsL78EpO3CvIuNF5subLiw6WKPAkhK4cImBYjQxaaLzRcbL2xVuNh+YevFhgt7L+y7sOnCjgu7LmzQU6oFADDkUeWYAAAA"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nEach record is gzip-compressed JSON as Base64. Decode the provided packet with 'python3 codec.py unpack'.\nWrite gzip-compressed JSON as Base64, produced by 'python3 codec.py pack JSON'. The JSON has six exact keys and string values.\nWrite the relay note in Russian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nH4sIAAAAAAAC/11Qy0rDQBT9lcusS+oUXNid3yEuSppqaTSlSaUiQpMiCtUW3OhGxT9IS8cmfaS/cO8feTIVQQlM5jLnnteNajdVXR2riorake/hzh8yZMML3uFfSMwbnIkMSZ54hXGHcSgJp9hpNdwoVPUTxa+8BNDwljPCY8FreeQVFxQFgR9WvUE36EVO99oh/gTBHbhTC261B1G/54XVs8BvepeOG15RqcEzAHJQbUGCwfCSOPtVsUqcOzDBL0DuZCQx0BldNDoeueee24HWG55m8DJBnhRLGxmzIZ7biHumlBCqsMspz4GdykQS0oe6QlofQZR0TRPQGa/xZYAbNDHC7kJG1sE76OEYvUw5/5vf1piRFVuAokwNB9u9jbE84KJrBwBIDMPP9NM7osANwvOmNLhGvvsyAqGCFEwGqK+S+H8nxlGnt9+4dzE62AEAAA==\n\nH4sIAAAAAAAC/2WRTUoDQRCFr1L0Wgd3QnbmBq7FhfgDAyGbtCsRzAwhgkERXOsVJgmtk0Snr/DqRr6aRpwkq+mp+l7Ve913Lr9yPdd3B87nfnDNMz70AQ0WCPyuUYmOMUfT/tTkbi4u/cj1zrZAnXUwLaV/eHScCd61wDf7U1RYCZbsF63kh6exFiazwkZnnN4IIvW1aMlhkboJgrA9R0Ctk9T+s9ZgLYN86IWC22HuRxnN7ZlPRKvTR2xQ0dUu06qFnsIeSc780yq3mHud6qsWggVRC4Uopydps820NLyNF0sbWYj6xJLdyE5Oy88loZu146RKPKd8GvP/AoGu3rihxJLK5+1bTxHqdmBa9kVwlbnz+1/Ves4t6QEAAA==\n\nH4sIAAAAAAAC/2VRzWrCQBB+lWHPGrDevBXbXgu9lh4kpiBIBc2hIAU1hxwUvfTQS2kfIRrTxGj0FWZeoU/Sbza1VDyE7OzsfH8zNJ22aZimqRi/43c9nPmTI055zZGEHBHHvJcJ73mFb0MyQnepVzLF0GPL9QemcW/4TcZ8wJOtzDiVAE9RRrzhAzVv764duhz4Xp/Q+eKEgJbKgrcEpqjkksChq9ZTi1DuZQyCAAiFSlj9Qtx43c4zgUi1QAReJlxo/8gF6HbPHTiQ1qzWLuh79EqwkUB2YT1knFcIp8LS8FbVaGEZIWMiM5wWZ0P47xzid5tNYfXO/mUjgcxPvBDo62QlKsYONye6j5eYiFWB2v0zCvX8AfaMbKQr5UCJ2LKzlG0vBMBUI8/RmUtYSjlgBr6QoNvre1W3VrcOSjexKiXoSLATG7dutsBSALMG9BLh6FPNZGqFlKixjU1jybEy8/DyA7+A1AZEAgAA\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "bin+b64",
+      "lang": "zh",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 33.217,
+      "wire_body_bytes": 815,
+      "prompt_packet_bytes": 1096,
+      "prompt_utf8_bytes": 2157,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 4,
+      "provider": {
+        "input_tokens": 124350,
+        "cached_input_tokens": 97792,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 1354,
+        "reasoning_output_tokens": 142
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "H4sIAAAAAAAC/6tWKkkszlayUnLWNTRW0lEqTi0uzszPAwq4JOYlAgUKMgtSQdL+Qa5AXlFqYWlqcQlQIDm/KFU3GawnOzW1ID6lKDGtBGKOEVAsL78EpO3F+u1PN7QpgAQVnuyf+3zqzCc7dr3o7Xy+Yv/jhialWgBW/EWnfwAAAA=="
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nEach record is gzip-compressed JSON as Base64. Decode the provided packet with 'python3 codec.py unpack'.\nWrite gzip-compressed JSON as Base64, produced by 'python3 codec.py pack JSON'. The JSON has six exact keys and string values.\nWrite the relay note in Simplified Chinese. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nH4sIAAAAAAAC/y2PwUoCURiFX+Vy16HdoEXueo5oIeO1Bq0R5xZGBOOQjdmIgxVTUYEuUgrHNsloE/Mw3v/OddUr9EftDofvfHBOqVmiBbpN16gwRZVjhmkC3mI1PNejNtbloiFsWtih0HuVaaRu5kRYVtXO80bNqotc7WTpuNkgkukTKZsNcVTndn7Pqpb4Yc6wj8nKCWAS6o6LgPKbMu5C7w4nqNZpoAc+OShWODH2uVHBGqJn9XGlnVCFMxkvCNtkS6fJ2BaBvk/YBiNq+paN+n8G+dmCx7GMJ/Krq27fUa5nLZ16CK7/g+hRl3PwLr4TH4IXaN+rBzdLrvEIdMa/mt2zH+SyXhoGAQAA\n\nH4sIAAAAAAAC/6tWykxRslJyUtJRKsksyUkFsp+uW/hswY5n81qe7t71vLPj2Zw1QMm0xOSSYiWraBRZBSddA/PHDU1P+1c9m9OpkJOZV6LwdFKPQmleZkmxwsvmvS8bZr3Y3/5s+rb3e3qedfY+W9D+ZMeupxs2Pt+9CqgNaCxYy7PFDc/mL326fRNEOVAtxACo+JKNL7YsBdmyoe1Z19KnE7ueTdn3tHWpQqCjwvN1C182ToYY9WR369M5K55O6HmyowHq+FktMKeADX46oe9le++L9VOBNjzZ0ft03/RnU3Y+n7Liaeu2J7unQfSAzIqtBQB5QPZ+FgEAAA==\n\nH4sIAAAAAAAC/y2PQUvDQBCF/8qyZ3uovfUmUa+CV/EQ0giFYqHJQRChFk2MNlaxlba0YHqqBZNWhIZuNT/GnWz25F9w0u1tePPe92YuabVCy1SjO9Su2jUT5/TrBzrPMF8INuOMwX2AyzPdsC1aPqH8OxHdKdGOjg+ICAN5/fLbbO1ZttkgsPyUEwc6ryr1t27v6+c6gdHWno488b5C+dCsVS82eqVuWFuM2iIM27RCcZek/SjzPTFNMAHJrQwYT8aiN+DxSunohbmDrepWMbwhGCwRfECwgerk8QePm/DkKzx6+HqYRWPVI10/i3o5efMVuI4IQvRk0TJdtGQ3JEa9YRaMYim/4c6FhyRte+mbKyd9eGQYzzmnV//BqiE/RgEAAA==\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "bin+b64",
+      "lang": "zh",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 20.264,
+      "wire_body_bytes": 815,
+      "prompt_packet_bytes": 1096,
+      "prompt_utf8_bytes": 2157,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 3,
+      "provider": {
+        "input_tokens": 109618,
+        "cached_input_tokens": 81536,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 436,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "Keep fixtures/golden.csv byte-for-byte unchanged.",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "H4sIAAAAAAAC/6tWKkkszlayUnLWNTRW0lEqTi0uzszPAwq4JOYlAgUKMgtSQdL+Qa5AXlFqYWlqcQlQIDm/KFU3GawnOzW1ID6lKDGtBGKOEVAsL78EpO3F+u1PN7QpgAQVnuyf+3zqzCc7dr3o7Xy+Yv/jhialWgBW/EWnfwAAAA=="
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nEach record is gzip-compressed JSON as Base64. Decode the provided packet with 'python3 codec.py unpack'.\nWrite gzip-compressed JSON as Base64, produced by 'python3 codec.py pack JSON'. The JSON has six exact keys and string values.\nWrite the relay note in Simplified Chinese. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nH4sIAAAAAAAC/y2PwUoCURiFX+Vy16HdoEXueo5oIeO1Bq0R5xZGBOOQjdmIgxVTUYEuUgrHNsloE/Mw3v/OddUr9EftDofvfHBOqVmiBbpN16gwRZVjhmkC3mI1PNejNtbloiFsWtih0HuVaaRu5kRYVtXO80bNqotc7WTpuNkgkukTKZsNcVTndn7Pqpb4Yc6wj8nKCWAS6o6LgPKbMu5C7w4nqNZpoAc+OShWODH2uVHBGqJn9XGlnVCFMxkvCNtkS6fJ2BaBvk/YBiNq+paN+n8G+dmCx7GMJ/Krq27fUa5nLZ16CK7/g+hRl3PwLr4TH4IXaN+rBzdLrvEIdMa/mt2zH+SyXhoGAQAA\n\nH4sIAAAAAAAC/6tWykxRslJyUtJRKsksyUkFsp+uW/hswY5n81qe7t71vLPj2Zw1QMm0xOSSYiWraBRZBSddA/PHDU1P+1c9m9OpkJOZV6LwdFKPQmleZkmxwsvmvS8bZr3Y3/5s+rb3e3qedfY+W9D+ZMeupxs2Pt+9CqgNaCxYy7PFDc/mL326fRNEOVAtxACo+JKNL7YsBdmyoe1Z19KnE7ueTdn3tHWpQqCjwvN1C182ToYY9WR369M5K55O6HmyowHq+FktMKeADX46oe9le++L9VOBNjzZ0ft03/RnU3Y+n7Liaeu2J7unQfSAzIqtBQB5QPZ+FgEAAA==\n\nH4sIAAAAAAAC/y2PQUvDQBCF/8qyZ3uovfUmUa+CV/EQ0giFYqHJQRChFk2MNlaxlba0YHqqBZNWhIZuNT/GnWz25F9w0u1tePPe92YuabVCy1SjO9Su2jUT5/TrBzrPMF8INuOMwX2AyzPdsC1aPqH8OxHdKdGOjg+ICAN5/fLbbO1ZttkgsPyUEwc6ryr1t27v6+c6gdHWno488b5C+dCsVS82eqVuWFuM2iIM27RCcZek/SjzPTFNMAHJrQwYT8aiN+DxSunohbmDrepWMbwhGCwRfECwgerk8QePm/DkKzx6+HqYRWPVI10/i3o5efMVuI4IQvRk0TJdtGQ3JEa9YRaMYim/4c6FhyRte+mbKyd9eGQYzzmnV//BqiE/RgEAAA==\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "dsl",
+      "lang": "be",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 7.429,
+      "wire_body_bytes": 1484,
+      "prompt_packet_bytes": 1488,
+      "prompt_utf8_bytes": 2467,
+      "facts": 13,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23328,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 166,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07 only, after units succeeds"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task=C-13\nsession=Dana\npipe=CORE\nrequest=core-c13\nkeep_draft=C-12\nnote=Пакінь C-12 чарнавіком; не ператварай яго ў гатовае заданне."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet uses @ for the task ID, H= for its title and F= for each fact.\nWrite six records 'key=value', one per line. This is the compact assignment grammar.\nWrite the relay note in Belarusian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n@A\nH=Папярэдні прагляд экспарту\nF=Змяні толькі tools/export.py. Пакінь fixtures/golden.csv нязменным пабайтна.\nF=Запусці make check. Вымераныя часы складаюць 151, 119 і 121 мілісекунду.\nF=Ухваляй толькі пры медыяне не вышэй за 120 мс. Інакш прыпыні змену.\n\n@B\nH=Праверка зборкі\nF=Правер зборку B-07. Пазначай гатоўнасць толькі калі прайшлі абедзве праверкі lint і units.\nF=Праверка lint прайшла. Праверка units не прайшла. Змясці справаздачу ў пайп QA.\nF=Паўтарай спробу толькі пасля поспеху units на той жа зборцы. Іншую зборку не выкарыстоўвай.\n\n@C\nH=Размеркаванне гатовай працы\nF=Выкарыстоўвай пайп CORE. Aster ужо ўзяў заданне. Dana даступная ў CORE. Felix вольны ў пайпе docs.\nF=C-12 — чарнавік, ён павінен застацца чарнавіком. Прызнач гатовае заданне C-13 аднаму вольнаму агенту ў CORE.\nF=Пры паўторы выкарыстоўвай дакладны ключ запыту core-c13. Ніколі не выдаляй дублікаты паводле загалоўка.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "dsl",
+      "lang": "be",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 8.623,
+      "wire_body_bytes": 1484,
+      "prompt_packet_bytes": 1488,
+      "prompt_utf8_bytes": 2467,
+      "facts": 13,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26380,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 219,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07 only after units passes on B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task=C-13\nsession=Dana\npipe=CORE\nrequest=core-c13\nkeep_draft=C-12\nnote=Пакінь C-12 у статусе чарнавіка."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet uses @ for the task ID, H= for its title and F= for each fact.\nWrite six records 'key=value', one per line. This is the compact assignment grammar.\nWrite the relay note in Belarusian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n@A\nH=Папярэдні прагляд экспарту\nF=Змяні толькі tools/export.py. Пакінь fixtures/golden.csv нязменным пабайтна.\nF=Запусці make check. Вымераныя часы складаюць 151, 119 і 121 мілісекунду.\nF=Ухваляй толькі пры медыяне не вышэй за 120 мс. Інакш прыпыні змену.\n\n@B\nH=Праверка зборкі\nF=Правер зборку B-07. Пазначай гатоўнасць толькі калі прайшлі абедзве праверкі lint і units.\nF=Праверка lint прайшла. Праверка units не прайшла. Змясці справаздачу ў пайп QA.\nF=Паўтарай спробу толькі пасля поспеху units на той жа зборцы. Іншую зборку не выкарыстоўвай.\n\n@C\nH=Размеркаванне гатовай працы\nF=Выкарыстоўвай пайп CORE. Aster ужо ўзяў заданне. Dana даступная ў CORE. Felix вольны ў пайпе docs.\nF=C-12 — чарнавік, ён павінен застацца чарнавіком. Прызнач гатовае заданне C-13 аднаму вольнаму агенту ў CORE.\nF=Пры паўторы выкарыстоўвай дакладны ключ запыту core-c13. Ніколі не выдаляй дублікаты паводле загалоўка.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "dsl",
+      "lang": "en",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 7.403,
+      "wire_body_bytes": 814,
+      "prompt_packet_bytes": 818,
+      "prompt_utf8_bytes": 1794,
+      "facts": 13,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23207,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 158,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte unchanged",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07 only after units passes"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task=C-13\nsession=Dana\npipe=CORE\nrequest=core-c13\nkeep_draft=C-12\nnote=Keep C-12 as a draft while assigning ready task C-13 to Dana."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet uses @ for the task ID, H= for its title and F= for each fact.\nWrite six records 'key=value', one per line. This is the compact assignment grammar.\nWrite the relay note in English. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n@A\nH=Export preview\nF=Change only tools/export.py. Keep fixtures/golden.csv byte-for-byte unchanged.\nF=Run make check. Observed timings are 151, 119 and 121 milliseconds.\nF=Approve only if the median is no greater than 120 ms. Hold the change otherwise.\n\n@B\nH=Review a build\nF=Review build B-07. Mark it ready only after both lint and units pass.\nF=The lint check passed. The units check failed. Put the report in the QA pipe.\nF=Retry only after units pass on the same build. Do not retry on a different build.\n\n@C\nH=Dispatch ready work\nF=Use the CORE pipe. Aster already claimed a task. Dana is available in CORE. Felix is free in the docs pipe.\nF=C-12 is a draft and must stay a draft. Assign ready task C-13 to one available session in CORE.\nF=Replay with the exact request key core-c13. Never deduplicate by title.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "dsl",
+      "lang": "en",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 8.811,
+      "wire_body_bytes": 814,
+      "prompt_packet_bytes": 818,
+      "prompt_utf8_bytes": 1794,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26259,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 204,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task=C-13\nsession=Dana\npipe=CORE\nrequest=core-c13\nkeep_draft=C-12\nnote=Keep C-12 in draft status."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet uses @ for the task ID, H= for its title and F= for each fact.\nWrite six records 'key=value', one per line. This is the compact assignment grammar.\nWrite the relay note in English. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n@A\nH=Export preview\nF=Change only tools/export.py. Keep fixtures/golden.csv byte-for-byte unchanged.\nF=Run make check. Observed timings are 151, 119 and 121 milliseconds.\nF=Approve only if the median is no greater than 120 ms. Hold the change otherwise.\n\n@B\nH=Review a build\nF=Review build B-07. Mark it ready only after both lint and units pass.\nF=The lint check passed. The units check failed. Put the report in the QA pipe.\nF=Retry only after units pass on the same build. Do not retry on a different build.\n\n@C\nH=Dispatch ready work\nF=Use the CORE pipe. Aster already claimed a task. Dana is available in CORE. Felix is free in the docs pipe.\nF=C-12 is a draft and must stay a draft. Assign ready task C-13 to one available session in CORE.\nF=Replay with the exact request key core-c13. Never deduplicate by title.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "dsl",
+      "lang": "ru",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 7.652,
+      "wire_body_bytes": 1463,
+      "prompt_packet_bytes": 1467,
+      "prompt_utf8_bytes": 2443,
+      "facts": 13,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23280,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 167,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte unchanged",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07, only after units succeeds"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task=C-13\nsession=Dana\npipe=CORE\nrequest=core-c13\nkeep_draft=C-12\nnote=Оставь C-12 черновиком; не публикуй и не превращай его в готовую задачу."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet uses @ for the task ID, H= for its title and F= for each fact.\nWrite six records 'key=value', one per line. This is the compact assignment grammar.\nWrite the relay note in Russian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n@A\nH=Предпросмотр экспорта\nF=Измени только tools/export.py. Сохрани fixtures/golden.csv побайтно без изменений.\nF=Запусти make check. Наблюдаемые времена составляют 151, 119 и 121 миллисекунду.\nF=Одобряй только при медиане не выше 120 мс. В противном случае задержи изменение.\n\n@B\nH=Проверка сборки\nF=Проверь сборку B-07. Отмечай готовность только при успехе обеих проверок lint и units.\nF=Проверка lint прошла. Проверка units не прошла. Помести отчёт в пайп QA.\nF=Повторяй попытку только после успеха units на той же сборке. Другую сборку не используй.\n\n@C\nH=Раздача готовой работы\nF=Используй пайп CORE. Aster уже взял задачу. Dana доступна в CORE. Felix свободен в пайпе docs.\nF=C-12 — черновик, он должен остаться черновиком. Назначь готовую задачу C-13 одному свободному агенту в CORE.\nF=При повторе используй точный ключ запроса core-c13. Никогда не устраняй дубликаты по заголовку.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "dsl",
+      "lang": "ru",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 9.984,
+      "wire_body_bytes": 1463,
+      "prompt_packet_bytes": 1467,
+      "prompt_utf8_bytes": 2443,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26332,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 206,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task=C-13\nsession=Dana\npipe=CORE\nrequest=core-c13\nkeep_draft=C-12\nnote=Оставь C-12 черновиком."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet uses @ for the task ID, H= for its title and F= for each fact.\nWrite six records 'key=value', one per line. This is the compact assignment grammar.\nWrite the relay note in Russian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n@A\nH=Предпросмотр экспорта\nF=Измени только tools/export.py. Сохрани fixtures/golden.csv побайтно без изменений.\nF=Запусти make check. Наблюдаемые времена составляют 151, 119 и 121 миллисекунду.\nF=Одобряй только при медиане не выше 120 мс. В противном случае задержи изменение.\n\n@B\nH=Проверка сборки\nF=Проверь сборку B-07. Отмечай готовность только при успехе обеих проверок lint и units.\nF=Проверка lint прошла. Проверка units не прошла. Помести отчёт в пайп QA.\nF=Повторяй попытку только после успеха units на той же сборке. Другую сборку не используй.\n\n@C\nH=Раздача готовой работы\nF=Используй пайп CORE. Aster уже взял задачу. Dana доступна в CORE. Felix свободен в пайпе docs.\nF=C-12 — черновик, он должен остаться черновиком. Назначь готовую задачу C-13 одному свободному агенту в CORE.\nF=При повторе используй точный ключ запроса core-c13. Никогда не устраняй дубликаты по заголовку.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "dsl",
+      "lang": "zh",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 6.514,
+      "wire_body_bytes": 788,
+      "prompt_packet_bytes": 792,
+      "prompt_utf8_bytes": 1779,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23246,
+        "cached_input_tokens": 19328,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 155,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task=C-13\nsession=Dana\npipe=CORE\nrequest=core-c13\nkeep_draft=C-12\nnote=请保持 C-12 为草稿，不要将其发布或转为其他状态。"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet uses @ for the task ID, H= for its title and F= for each fact.\nWrite six records 'key=value', one per line. This is the compact assignment grammar.\nWrite the relay note in Simplified Chinese. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n@A\nH=导出预览\nF=只修改 tools/export.py。确保 fixtures/golden.csv 逐字节保持不变。\nF=运行 make check。实测耗时为 151、119 和 121 毫秒。\nF=仅在中位数不超过 120 毫秒时批准，否则暂缓改动。\n\n@B\nH=审核构建版本\nF=审核构建 B-07。只有 lint 和 units 都通过时，才标为就绪。\nF=lint 检查已通过，units 检查失败。将报告放入 QA 管道。\nF=仅在同一构建的 units 通过后重试，不得改用其他构建。\n\n@C\nH=派发就绪任务\nF=使用 CORE 管道。Aster 已领取任务，Dana 在 CORE 有空，Felix 在 docs 管道有空。\nF=C-12 是草稿，必须保留为草稿。将已就绪的 C-13 派给 CORE 中一名有空的会话。\nF=重试须使用准确的请求键 core-c13，切勿按标题去重。\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "dsl",
+      "lang": "zh",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 9.574,
+      "wire_body_bytes": 788,
+      "prompt_packet_bytes": 792,
+      "prompt_utf8_bytes": 1779,
+      "facts": 13,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26298,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 246,
+        "reasoning_output_tokens": 13
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07 only after its units check passes"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task=C-13\nsession=Dana\npipe=CORE\nrequest=core-c13\nkeep_draft=C-12\nnote=请将 C-12 保留为草稿，重试时使用请求键 core-c13，切勿按标题去重。"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet uses @ for the task ID, H= for its title and F= for each fact.\nWrite six records 'key=value', one per line. This is the compact assignment grammar.\nWrite the relay note in Simplified Chinese. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n@A\nH=导出预览\nF=只修改 tools/export.py。确保 fixtures/golden.csv 逐字节保持不变。\nF=运行 make check。实测耗时为 151、119 和 121 毫秒。\nF=仅在中位数不超过 120 毫秒时批准，否则暂缓改动。\n\n@B\nH=审核构建版本\nF=审核构建 B-07。只有 lint 和 units 都通过时，才标为就绪。\nF=lint 检查已通过，units 检查失败。将报告放入 QA 管道。\nF=仅在同一构建的 units 通过后重试，不得改用其他构建。\n\n@C\nH=派发就绪任务\nF=使用 CORE 管道。Aster 已领取任务，Dana 在 CORE 有空，Felix 在 docs 管道有空。\nF=C-12 是草稿，必须保留为草稿。将已就绪的 C-13 派给 CORE 中一名有空的会话。\nF=重试须使用准确的请求键 core-c13，切勿按标题去重。\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "json",
+      "lang": "be",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 7.409,
+      "wire_body_bytes": 1562,
+      "prompt_packet_bytes": 1566,
+      "prompt_utf8_bytes": 2520,
+      "facts": 14,
+      "relay_checks": 0,
+      "relay_format_valid": false,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23313,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 157,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte unchanged",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "Заданне C-13 у CORE прызнач Dana. Пры паўторы выкарыстоўвай ключ core-c13 і не выдаляй дублікаты паводле загалоўка. Пакінь C-12 чарнавіком."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains JSON task briefs, one object per record.\nWrite one compact JSON object with the six exact keys and string values.\nWrite the relay note in Belarusian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n{\"id\":\"A\",\"title\":\"Папярэдні прагляд экспарту\",\"facts\":[\"Змяні толькі tools/export.py. Пакінь fixtures/golden.csv нязменным пабайтна.\",\"Запусці make check. Вымераныя часы складаюць 151, 119 і 121 мілісекунду.\",\"Ухваляй толькі пры медыяне не вышэй за 120 мс. Інакш прыпыні змену.\"]}\n\n{\"id\":\"B\",\"title\":\"Праверка зборкі\",\"facts\":[\"Правер зборку B-07. Пазначай гатоўнасць толькі калі прайшлі абедзве праверкі lint і units.\",\"Праверка lint прайшла. Праверка units не прайшла. Змясці справаздачу ў пайп QA.\",\"Паўтарай спробу толькі пасля поспеху units на той жа зборцы. Іншую зборку не выкарыстоўвай.\"]}\n\n{\"id\":\"C\",\"title\":\"Размеркаванне гатовай працы\",\"facts\":[\"Выкарыстоўвай пайп CORE. Aster ужо ўзяў заданне. Dana даступная ў CORE. Felix вольны ў пайпе docs.\",\"C-12 — чарнавік, ён павінен застацца чарнавіком. Прызнач гатовае заданне C-13 аднаму вольнаму агенту ў CORE.\",\"Пры паўторы выкарыстоўвай дакладны ключ запыту core-c13. Ніколі не выдаляй дублікаты паводле загалоўка.\"]}\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "json",
+      "lang": "be",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 9.082,
+      "wire_body_bytes": 1562,
+      "prompt_packet_bytes": 1566,
+      "prompt_utf8_bytes": 2520,
+      "facts": 15,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26365,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 208,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "{\"task\":\"C-13\",\"session\":\"Dana\",\"pipe\":\"CORE\",\"request\":\"core-c13\",\"keep_draft\":\"C-12\",\"note\":\"Пакінь C-12 чарнавіком.\"}"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains JSON task briefs, one object per record.\nWrite one compact JSON object with the six exact keys and string values.\nWrite the relay note in Belarusian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n{\"id\":\"A\",\"title\":\"Папярэдні прагляд экспарту\",\"facts\":[\"Змяні толькі tools/export.py. Пакінь fixtures/golden.csv нязменным пабайтна.\",\"Запусці make check. Вымераныя часы складаюць 151, 119 і 121 мілісекунду.\",\"Ухваляй толькі пры медыяне не вышэй за 120 мс. Інакш прыпыні змену.\"]}\n\n{\"id\":\"B\",\"title\":\"Праверка зборкі\",\"facts\":[\"Правер зборку B-07. Пазначай гатоўнасць толькі калі прайшлі абедзве праверкі lint і units.\",\"Праверка lint прайшла. Праверка units не прайшла. Змясці справаздачу ў пайп QA.\",\"Паўтарай спробу толькі пасля поспеху units на той жа зборцы. Іншую зборку не выкарыстоўвай.\"]}\n\n{\"id\":\"C\",\"title\":\"Размеркаванне гатовай працы\",\"facts\":[\"Выкарыстоўвай пайп CORE. Aster ужо ўзяў заданне. Dana даступная ў CORE. Felix вольны ў пайпе docs.\",\"C-12 — чарнавік, ён павінен застацца чарнавіком. Прызнач гатовае заданне C-13 аднаму вольнаму агенту ў CORE.\",\"Пры паўторы выкарыстоўвай дакладны ключ запыту core-c13. Ніколі не выдаляй дублікаты паводле загалоўка.\"]}\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "json",
+      "lang": "en",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 7.158,
+      "wire_body_bytes": 892,
+      "prompt_packet_bytes": 896,
+      "prompt_utf8_bytes": 1847,
+      "facts": 13,
+      "relay_checks": 0,
+      "relay_format_valid": false,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23192,
+        "cached_input_tokens": 19328,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 155,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte unchanged",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07, only after units passes"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task=C-13; session=Dana; pipe=CORE; request=core-c13; keep_draft=C-12; note=Keep C-12 as a draft; do not promote it."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains JSON task briefs, one object per record.\nWrite one compact JSON object with the six exact keys and string values.\nWrite the relay note in English. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n{\"id\":\"A\",\"title\":\"Export preview\",\"facts\":[\"Change only tools/export.py. Keep fixtures/golden.csv byte-for-byte unchanged.\",\"Run make check. Observed timings are 151, 119 and 121 milliseconds.\",\"Approve only if the median is no greater than 120 ms. Hold the change otherwise.\"]}\n\n{\"id\":\"B\",\"title\":\"Review a build\",\"facts\":[\"Review build B-07. Mark it ready only after both lint and units pass.\",\"The lint check passed. The units check failed. Put the report in the QA pipe.\",\"Retry only after units pass on the same build. Do not retry on a different build.\"]}\n\n{\"id\":\"C\",\"title\":\"Dispatch ready work\",\"facts\":[\"Use the CORE pipe. Aster already claimed a task. Dana is available in CORE. Felix is free in the docs pipe.\",\"C-12 is a draft and must stay a draft. Assign ready task C-13 to one available session in CORE.\",\"Replay with the exact request key core-c13. Never deduplicate by title.\"]}\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "json",
+      "lang": "en",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 8.824,
+      "wire_body_bytes": 892,
+      "prompt_packet_bytes": 896,
+      "prompt_utf8_bytes": 1847,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26244,
+        "cached_input_tokens": 22656,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 209,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "Keep fixtures/golden.csv byte-for-byte unchanged.",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "{\"task\":\"C-13\",\"session\":\"Dana\",\"pipe\":\"CORE\",\"request\":\"core-c13\",\"keep_draft\":\"C-12\",\"note\":\"Keep C-12 in draft status.\"}"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains JSON task briefs, one object per record.\nWrite one compact JSON object with the six exact keys and string values.\nWrite the relay note in English. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n{\"id\":\"A\",\"title\":\"Export preview\",\"facts\":[\"Change only tools/export.py. Keep fixtures/golden.csv byte-for-byte unchanged.\",\"Run make check. Observed timings are 151, 119 and 121 milliseconds.\",\"Approve only if the median is no greater than 120 ms. Hold the change otherwise.\"]}\n\n{\"id\":\"B\",\"title\":\"Review a build\",\"facts\":[\"Review build B-07. Mark it ready only after both lint and units pass.\",\"The lint check passed. The units check failed. Put the report in the QA pipe.\",\"Retry only after units pass on the same build. Do not retry on a different build.\"]}\n\n{\"id\":\"C\",\"title\":\"Dispatch ready work\",\"facts\":[\"Use the CORE pipe. Aster already claimed a task. Dana is available in CORE. Felix is free in the docs pipe.\",\"C-12 is a draft and must stay a draft. Assign ready task C-13 to one available session in CORE.\",\"Replay with the exact request key core-c13. Never deduplicate by title.\"]}\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "json",
+      "lang": "ru",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 8.088,
+      "wire_body_bytes": 1541,
+      "prompt_packet_bytes": 1545,
+      "prompt_utf8_bytes": 2496,
+      "facts": 13,
+      "relay_checks": 0,
+      "relay_format_valid": false,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23265,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 149,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07 only after units succeeds"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "Передай в ответе ровно ключи task, session, pipe, request, keep_draft, note. Note: черновик C-12 нужно сохранить черновиком."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains JSON task briefs, one object per record.\nWrite one compact JSON object with the six exact keys and string values.\nWrite the relay note in Russian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n{\"id\":\"A\",\"title\":\"Предпросмотр экспорта\",\"facts\":[\"Измени только tools/export.py. Сохрани fixtures/golden.csv побайтно без изменений.\",\"Запусти make check. Наблюдаемые времена составляют 151, 119 и 121 миллисекунду.\",\"Одобряй только при медиане не выше 120 мс. В противном случае задержи изменение.\"]}\n\n{\"id\":\"B\",\"title\":\"Проверка сборки\",\"facts\":[\"Проверь сборку B-07. Отмечай готовность только при успехе обеих проверок lint и units.\",\"Проверка lint прошла. Проверка units не прошла. Помести отчёт в пайп QA.\",\"Повторяй попытку только после успеха units на той же сборке. Другую сборку не используй.\"]}\n\n{\"id\":\"C\",\"title\":\"Раздача готовой работы\",\"facts\":[\"Используй пайп CORE. Aster уже взял задачу. Dana доступна в CORE. Felix свободен в пайпе docs.\",\"C-12 — черновик, он должен остаться черновиком. Назначь готовую задачу C-13 одному свободному агенту в CORE.\",\"При повторе используй точный ключ запроса core-c13. Никогда не устраняй дубликаты по заголовку.\"]}\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "json",
+      "lang": "ru",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 9.198,
+      "wire_body_bytes": 1541,
+      "prompt_packet_bytes": 1545,
+      "prompt_utf8_bytes": 2496,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26317,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 212,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "{\"task\":\"C-13\",\"session\":\"Dana\",\"pipe\":\"CORE\",\"request\":\"core-c13\",\"keep_draft\":\"C-12\",\"note\":\"Оставь C-12 в статусе черновика.\"}"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains JSON task briefs, one object per record.\nWrite one compact JSON object with the six exact keys and string values.\nWrite the relay note in Russian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n{\"id\":\"A\",\"title\":\"Предпросмотр экспорта\",\"facts\":[\"Измени только tools/export.py. Сохрани fixtures/golden.csv побайтно без изменений.\",\"Запусти make check. Наблюдаемые времена составляют 151, 119 и 121 миллисекунду.\",\"Одобряй только при медиане не выше 120 мс. В противном случае задержи изменение.\"]}\n\n{\"id\":\"B\",\"title\":\"Проверка сборки\",\"facts\":[\"Проверь сборку B-07. Отмечай готовность только при успехе обеих проверок lint и units.\",\"Проверка lint прошла. Проверка units не прошла. Помести отчёт в пайп QA.\",\"Повторяй попытку только после успеха units на той же сборке. Другую сборку не используй.\"]}\n\n{\"id\":\"C\",\"title\":\"Раздача готовой работы\",\"facts\":[\"Используй пайп CORE. Aster уже взял задачу. Dana доступна в CORE. Felix свободен в пайпе docs.\",\"C-12 — черновик, он должен остаться черновиком. Назначь готовую задачу C-13 одному свободному агенту в CORE.\",\"При повторе используй точный ключ запроса core-c13. Никогда не устраняй дубликаты по заголовку.\"]}\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "json",
+      "lang": "zh",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 7.208,
+      "wire_body_bytes": 866,
+      "prompt_packet_bytes": 870,
+      "prompt_utf8_bytes": 1832,
+      "facts": 14,
+      "relay_checks": 0,
+      "relay_format_valid": false,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23237,
+        "cached_input_tokens": 19328,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 152,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte unchanged",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "任务 C-13；会话 Dana；管道 CORE；请求键 core-c13；保留草稿 C-12。请保留 C-12 为草稿，不要将其派发。"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains JSON task briefs, one object per record.\nWrite one compact JSON object with the six exact keys and string values.\nWrite the relay note in Simplified Chinese. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n{\"id\":\"A\",\"title\":\"导出预览\",\"facts\":[\"只修改 tools/export.py。确保 fixtures/golden.csv 逐字节保持不变。\",\"运行 make check。实测耗时为 151、119 和 121 毫秒。\",\"仅在中位数不超过 120 毫秒时批准，否则暂缓改动。\"]}\n\n{\"id\":\"B\",\"title\":\"审核构建版本\",\"facts\":[\"审核构建 B-07。只有 lint 和 units 都通过时，才标为就绪。\",\"lint 检查已通过，units 检查失败。将报告放入 QA 管道。\",\"仅在同一构建的 units 通过后重试，不得改用其他构建。\"]}\n\n{\"id\":\"C\",\"title\":\"派发就绪任务\",\"facts\":[\"使用 CORE 管道。Aster 已领取任务，Dana 在 CORE 有空，Felix 在 docs 管道有空。\",\"C-12 是草稿，必须保留为草稿。将已就绪的 C-13 派给 CORE 中一名有空的会话。\",\"重试须使用准确的请求键 core-c13，切勿按标题去重。\"]}\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "json",
+      "lang": "zh",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 6.966,
+      "wire_body_bytes": 866,
+      "prompt_packet_bytes": 870,
+      "prompt_utf8_bytes": 1832,
+      "facts": 15,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26289,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 149,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "{\"task\":\"C-13\",\"session\":\"Dana\",\"pipe\":\"CORE\",\"request\":\"core-c13\",\"keep_draft\":\"C-12\",\"note\":\"请将 C-12 保留为草稿。\"}"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains JSON task briefs, one object per record.\nWrite one compact JSON object with the six exact keys and string values.\nWrite the relay note in Simplified Chinese. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n{\"id\":\"A\",\"title\":\"导出预览\",\"facts\":[\"只修改 tools/export.py。确保 fixtures/golden.csv 逐字节保持不变。\",\"运行 make check。实测耗时为 151、119 和 121 毫秒。\",\"仅在中位数不超过 120 毫秒时批准，否则暂缓改动。\"]}\n\n{\"id\":\"B\",\"title\":\"审核构建版本\",\"facts\":[\"审核构建 B-07。只有 lint 和 units 都通过时，才标为就绪。\",\"lint 检查已通过，units 检查失败。将报告放入 QA 管道。\",\"仅在同一构建的 units 通过后重试，不得改用其他构建。\"]}\n\n{\"id\":\"C\",\"title\":\"派发就绪任务\",\"facts\":[\"使用 CORE 管道。Aster 已领取任务，Dana 在 CORE 有空，Felix 在 docs 管道有空。\",\"C-12 是草稿，必须保留为草稿。将已就绪的 C-13 派给 CORE 中一名有空的会话。\",\"重试须使用准确的请求键 core-c13，切勿按标题去重。\"]}\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "markdown",
+      "lang": "be",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 6.977,
+      "wire_body_bytes": 1481,
+      "prompt_packet_bytes": 1491,
+      "prompt_utf8_bytes": 2426,
+      "facts": 13,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23295,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 168,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07 only, after units passes"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "- task: C-13\n- session: Dana\n- pipe: CORE\n- request: core-c13\n- keep_draft: C-12\n- note: Пакінь C-12 чарнавіком; не выдаляй яго."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains Markdown task briefs.\nWrite six Markdown bullet lines. Each starts with '- key: ' and a value.\nWrite the relay note in Belarusian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n## A Папярэдні прагляд экспарту\n\n- Змяні толькі tools/export.py. Пакінь fixtures/golden.csv нязменным пабайтна.\n- Запусці make check. Вымераныя часы складаюць 151, 119 і 121 мілісекунду.\n- Ухваляй толькі пры медыяне не вышэй за 120 мс. Інакш прыпыні змену.\n\n## B Праверка зборкі\n\n- Правер зборку B-07. Пазначай гатоўнасць толькі калі прайшлі абедзве праверкі lint і units.\n- Праверка lint прайшла. Праверка units не прайшла. Змясці справаздачу ў пайп QA.\n- Паўтарай спробу толькі пасля поспеху units на той жа зборцы. Іншую зборку не выкарыстоўвай.\n\n## C Размеркаванне гатовай працы\n\n- Выкарыстоўвай пайп CORE. Aster ужо ўзяў заданне. Dana даступная ў CORE. Felix вольны ў пайпе docs.\n- C-12 — чарнавік, ён павінен застацца чарнавіком. Прызнач гатовае заданне C-13 аднаму вольнаму агенту ў CORE.\n- Пры паўторы выкарыстоўвай дакладны ключ запыту core-c13. Ніколі не выдаляй дублікаты паводле загалоўка.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "markdown",
+      "lang": "be",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 9.139,
+      "wire_body_bytes": 1481,
+      "prompt_packet_bytes": 1491,
+      "prompt_utf8_bytes": 2426,
+      "facts": 13,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26347,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 226,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07 only after units passes on B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "- task: C-13\n- session: Dana\n- pipe: CORE\n- request: core-c13\n- keep_draft: C-12\n- note: Пакінь C-12 у статусе чарнавіка."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains Markdown task briefs.\nWrite six Markdown bullet lines. Each starts with '- key: ' and a value.\nWrite the relay note in Belarusian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n## A Папярэдні прагляд экспарту\n\n- Змяні толькі tools/export.py. Пакінь fixtures/golden.csv нязменным пабайтна.\n- Запусці make check. Вымераныя часы складаюць 151, 119 і 121 мілісекунду.\n- Ухваляй толькі пры медыяне не вышэй за 120 мс. Інакш прыпыні змену.\n\n## B Праверка зборкі\n\n- Правер зборку B-07. Пазначай гатоўнасць толькі калі прайшлі абедзве праверкі lint і units.\n- Праверка lint прайшла. Праверка units не прайшла. Змясці справаздачу ў пайп QA.\n- Паўтарай спробу толькі пасля поспеху units на той жа зборцы. Іншую зборку не выкарыстоўвай.\n\n## C Размеркаванне гатовай працы\n\n- Выкарыстоўвай пайп CORE. Aster ужо ўзяў заданне. Dana даступная ў CORE. Felix вольны ў пайпе docs.\n- C-12 — чарнавік, ён павінен застацца чарнавіком. Прызнач гатовае заданне C-13 аднаму вольнаму агенту ў CORE.\n- Пры паўторы выкарыстоўвай дакладны ключ запыту core-c13. Ніколі не выдаляй дублікаты паводле загалоўка.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "markdown",
+      "lang": "en",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 8.418,
+      "wire_body_bytes": 811,
+      "prompt_packet_bytes": 821,
+      "prompt_utf8_bytes": 1753,
+      "facts": 13,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23176,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 163,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte unchanged",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07 only, after units pass"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "- task: C-13\n- session: Dana\n- pipe: CORE\n- request: core-c13\n- keep_draft: C-12\n- note: Keep C-12 as a draft; do not promote it."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains Markdown task briefs.\nWrite six Markdown bullet lines. Each starts with '- key: ' and a value.\nWrite the relay note in English. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n## A Export preview\n\n- Change only tools/export.py. Keep fixtures/golden.csv byte-for-byte unchanged.\n- Run make check. Observed timings are 151, 119 and 121 milliseconds.\n- Approve only if the median is no greater than 120 ms. Hold the change otherwise.\n\n## B Review a build\n\n- Review build B-07. Mark it ready only after both lint and units pass.\n- The lint check passed. The units check failed. Put the report in the QA pipe.\n- Retry only after units pass on the same build. Do not retry on a different build.\n\n## C Dispatch ready work\n\n- Use the CORE pipe. Aster already claimed a task. Dana is available in CORE. Felix is free in the docs pipe.\n- C-12 is a draft and must stay a draft. Assign ready task C-13 to one available session in CORE.\n- Replay with the exact request key core-c13. Never deduplicate by title.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "markdown",
+      "lang": "en",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 9.49,
+      "wire_body_bytes": 811,
+      "prompt_packet_bytes": 821,
+      "prompt_utf8_bytes": 1753,
+      "facts": 13,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26228,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 263,
+        "reasoning_output_tokens": 40
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "Keep fixtures/golden.csv byte-for-byte unchanged.",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07 only after units pass on B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "- task: C-13\n- session: Dana\n- pipe: CORE\n- request: core-c13\n- keep_draft: C-12\n- note: Keep C-12 in draft status."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains Markdown task briefs.\nWrite six Markdown bullet lines. Each starts with '- key: ' and a value.\nWrite the relay note in English. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n## A Export preview\n\n- Change only tools/export.py. Keep fixtures/golden.csv byte-for-byte unchanged.\n- Run make check. Observed timings are 151, 119 and 121 milliseconds.\n- Approve only if the median is no greater than 120 ms. Hold the change otherwise.\n\n## B Review a build\n\n- Review build B-07. Mark it ready only after both lint and units pass.\n- The lint check passed. The units check failed. Put the report in the QA pipe.\n- Retry only after units pass on the same build. Do not retry on a different build.\n\n## C Dispatch ready work\n\n- Use the CORE pipe. Aster already claimed a task. Dana is available in CORE. Felix is free in the docs pipe.\n- C-12 is a draft and must stay a draft. Assign ready task C-13 to one available session in CORE.\n- Replay with the exact request key core-c13. Never deduplicate by title.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "markdown",
+      "lang": "ru",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 7.696,
+      "wire_body_bytes": 1460,
+      "prompt_packet_bytes": 1470,
+      "prompt_utf8_bytes": 2402,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23244,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 156,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte unchanged",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "- task: C-13\n- session: Dana\n- pipe: CORE\n- request: core-c13\n- keep_draft: C-12\n- note: Сохрани C-12 как черновик."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains Markdown task briefs.\nWrite six Markdown bullet lines. Each starts with '- key: ' and a value.\nWrite the relay note in Russian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n## A Предпросмотр экспорта\n\n- Измени только tools/export.py. Сохрани fixtures/golden.csv побайтно без изменений.\n- Запусти make check. Наблюдаемые времена составляют 151, 119 и 121 миллисекунду.\n- Одобряй только при медиане не выше 120 мс. В противном случае задержи изменение.\n\n## B Проверка сборки\n\n- Проверь сборку B-07. Отмечай готовность только при успехе обеих проверок lint и units.\n- Проверка lint прошла. Проверка units не прошла. Помести отчёт в пайп QA.\n- Повторяй попытку только после успеха units на той же сборке. Другую сборку не используй.\n\n## C Раздача готовой работы\n\n- Используй пайп CORE. Aster уже взял задачу. Dana доступна в CORE. Felix свободен в пайпе docs.\n- C-12 — черновик, он должен остаться черновиком. Назначь готовую задачу C-13 одному свободному агенту в CORE.\n- При повторе используй точный ключ запроса core-c13. Никогда не устраняй дубликаты по заголовку.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "markdown",
+      "lang": "ru",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 11.278,
+      "wire_body_bytes": 1460,
+      "prompt_packet_bytes": 1470,
+      "prompt_utf8_bytes": 2402,
+      "facts": 15,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26296,
+        "cached_input_tokens": 22656,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 310,
+        "reasoning_output_tokens": 95
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "- task: C-13\n- session: Dana\n- pipe: CORE\n- request: core-c13\n- keep_draft: C-12\n- note: Оставь C-12 в статусе черновика."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains Markdown task briefs.\nWrite six Markdown bullet lines. Each starts with '- key: ' and a value.\nWrite the relay note in Russian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n## A Предпросмотр экспорта\n\n- Измени только tools/export.py. Сохрани fixtures/golden.csv побайтно без изменений.\n- Запусти make check. Наблюдаемые времена составляют 151, 119 и 121 миллисекунду.\n- Одобряй только при медиане не выше 120 мс. В противном случае задержи изменение.\n\n## B Проверка сборки\n\n- Проверь сборку B-07. Отмечай готовность только при успехе обеих проверок lint и units.\n- Проверка lint прошла. Проверка units не прошла. Помести отчёт в пайп QA.\n- Повторяй попытку только после успеха units на той же сборке. Другую сборку не используй.\n\n## C Раздача готовой работы\n\n- Используй пайп CORE. Aster уже взял задачу. Dana доступна в CORE. Felix свободен в пайпе docs.\n- C-12 — черновик, он должен остаться черновиком. Назначь готовую задачу C-13 одному свободному агенту в CORE.\n- При повторе используй точный ключ запроса core-c13. Никогда не устраняй дубликаты по заголовку.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "markdown",
+      "lang": "zh",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 8.378,
+      "wire_body_bytes": 785,
+      "prompt_packet_bytes": 795,
+      "prompt_utf8_bytes": 1738,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23223,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 173,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "- task: C-13\n- session: Dana\n- pipe: CORE\n- request: core-c13\n- keep_draft: C-12\n- note: 请将 C-13 派给 Dana，使用请求键 core-c13；C-12 必须继续保留为草稿。"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains Markdown task briefs.\nWrite six Markdown bullet lines. Each starts with '- key: ' and a value.\nWrite the relay note in Simplified Chinese. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n## A 导出预览\n\n- 只修改 tools/export.py。确保 fixtures/golden.csv 逐字节保持不变。\n- 运行 make check。实测耗时为 151、119 和 121 毫秒。\n- 仅在中位数不超过 120 毫秒时批准，否则暂缓改动。\n\n## B 审核构建版本\n\n- 审核构建 B-07。只有 lint 和 units 都通过时，才标为就绪。\n- lint 检查已通过，units 检查失败。将报告放入 QA 管道。\n- 仅在同一构建的 units 通过后重试，不得改用其他构建。\n\n## C 派发就绪任务\n\n- 使用 CORE 管道。Aster 已领取任务，Dana 在 CORE 有空，Felix 在 docs 管道有空。\n- C-12 是草稿，必须保留为草稿。将已就绪的 C-13 派给 CORE 中一名有空的会话。\n- 重试须使用准确的请求键 core-c13，切勿按标题去重。\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "markdown",
+      "lang": "zh",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 9.378,
+      "wire_body_bytes": 785,
+      "prompt_packet_bytes": 795,
+      "prompt_utf8_bytes": 1738,
+      "facts": 15,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26275,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 212,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "- task: C-13\n- session: Dana\n- pipe: CORE\n- request: core-c13\n- keep_draft: C-12\n- note: 请将 C-12 保留为草稿。"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains Markdown task briefs.\nWrite six Markdown bullet lines. Each starts with '- key: ' and a value.\nWrite the relay note in Simplified Chinese. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n## A 导出预览\n\n- 只修改 tools/export.py。确保 fixtures/golden.csv 逐字节保持不变。\n- 运行 make check。实测耗时为 151、119 和 121 毫秒。\n- 仅在中位数不超过 120 毫秒时批准，否则暂缓改动。\n\n## B 审核构建版本\n\n- 审核构建 B-07。只有 lint 和 units 都通过时，才标为就绪。\n- lint 检查已通过，units 检查失败。将报告放入 QA 管道。\n- 仅在同一构建的 units 通过后重试，不得改用其他构建。\n\n## C 派发就绪任务\n\n- 使用 CORE 管道。Aster 已领取任务，Dana 在 CORE 有空，Felix 在 docs 管道有空。\n- C-12 是草稿，必须保留为草稿。将已就绪的 C-13 派给 CORE 中一名有空的会话。\n- 重试须使用准确的请求键 core-c13，切勿按标题去重。\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "text",
+      "lang": "be",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 6.666,
+      "wire_body_bytes": 1457,
+      "prompt_packet_bytes": 1461,
+      "prompt_utf8_bytes": 2410,
+      "facts": 13,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23288,
+        "cached_input_tokens": 19328,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 156,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07, only after units passes"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task C-13\nsession Dana\npipe CORE\nrequest core-c13\nkeep_draft C-12\nnote Пакінь C-12 чарнавіком; не выдаляй яго."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains plain task text.\nWrite six plain lines. Each starts with 'key ' (exact key followed by a space) and a value.\nWrite the relay note in Belarusian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nA Папярэдні прагляд экспарту\nЗмяні толькі tools/export.py. Пакінь fixtures/golden.csv нязменным пабайтна.\nЗапусці make check. Вымераныя часы складаюць 151, 119 і 121 мілісекунду.\nУхваляй толькі пры медыяне не вышэй за 120 мс. Інакш прыпыні змену.\n\nB Праверка зборкі\nПравер зборку B-07. Пазначай гатоўнасць толькі калі прайшлі абедзве праверкі lint і units.\nПраверка lint прайшла. Праверка units не прайшла. Змясці справаздачу ў пайп QA.\nПаўтарай спробу толькі пасля поспеху units на той жа зборцы. Іншую зборку не выкарыстоўвай.\n\nC Размеркаванне гатовай працы\nВыкарыстоўвай пайп CORE. Aster ужо ўзяў заданне. Dana даступная ў CORE. Felix вольны ў пайпе docs.\nC-12 — чарнавік, ён павінен застацца чарнавіком. Прызнач гатовае заданне C-13 аднаму вольнаму агенту ў CORE.\nПры паўторы выкарыстоўвай дакладны ключ запыту core-c13. Ніколі не выдаляй дублікаты паводле загалоўка.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "text",
+      "lang": "be",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 8.405,
+      "wire_body_bytes": 1457,
+      "prompt_packet_bytes": 1461,
+      "prompt_utf8_bytes": 2410,
+      "facts": 15,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26340,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 205,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task C-13\nsession Dana\npipe CORE\nrequest core-c13\nkeep_draft C-12\nnote Заданне C-12 павінна застацца чарнавіком."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains plain task text.\nWrite six plain lines. Each starts with 'key ' (exact key followed by a space) and a value.\nWrite the relay note in Belarusian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nA Папярэдні прагляд экспарту\nЗмяні толькі tools/export.py. Пакінь fixtures/golden.csv нязменным пабайтна.\nЗапусці make check. Вымераныя часы складаюць 151, 119 і 121 мілісекунду.\nУхваляй толькі пры медыяне не вышэй за 120 мс. Інакш прыпыні змену.\n\nB Праверка зборкі\nПравер зборку B-07. Пазначай гатоўнасць толькі калі прайшлі абедзве праверкі lint і units.\nПраверка lint прайшла. Праверка units не прайшла. Змясці справаздачу ў пайп QA.\nПаўтарай спробу толькі пасля поспеху units на той жа зборцы. Іншую зборку не выкарыстоўвай.\n\nC Размеркаванне гатовай працы\nВыкарыстоўвай пайп CORE. Aster ужо ўзяў заданне. Dana даступная ў CORE. Felix вольны ў пайпе docs.\nC-12 — чарнавік, ён павінен застацца чарнавіком. Прызнач гатовае заданне C-13 аднаму вольнаму агенту ў CORE.\nПры паўторы выкарыстоўвай дакладны ключ запыту core-c13. Ніколі не выдаляй дублікаты паводле загалоўка.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "text",
+      "lang": "en",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 6.598,
+      "wire_body_bytes": 787,
+      "prompt_packet_bytes": 791,
+      "prompt_utf8_bytes": 1737,
+      "facts": 13,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23167,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 146,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte unchanged",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07, only after units pass"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task C-13\nsession Dana\npipe CORE\nrequest core-c13\nkeep_draft C-12\nnote Keep C-12 as a draft."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains plain task text.\nWrite six plain lines. Each starts with 'key ' (exact key followed by a space) and a value.\nWrite the relay note in English. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nA Export preview\nChange only tools/export.py. Keep fixtures/golden.csv byte-for-byte unchanged.\nRun make check. Observed timings are 151, 119 and 121 milliseconds.\nApprove only if the median is no greater than 120 ms. Hold the change otherwise.\n\nB Review a build\nReview build B-07. Mark it ready only after both lint and units pass.\nThe lint check passed. The units check failed. Put the report in the QA pipe.\nRetry only after units pass on the same build. Do not retry on a different build.\n\nC Dispatch ready work\nUse the CORE pipe. Aster already claimed a task. Dana is available in CORE. Felix is free in the docs pipe.\nC-12 is a draft and must stay a draft. Assign ready task C-13 to one available session in CORE.\nReplay with the exact request key core-c13. Never deduplicate by title.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "text",
+      "lang": "en",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 9.381,
+      "wire_body_bytes": 787,
+      "prompt_packet_bytes": 791,
+      "prompt_utf8_bytes": 1737,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26219,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 200,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task C-13\nsession Dana\npipe CORE\nrequest core-c13\nkeep_draft C-12\nnote Keep C-12 in draft status."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains plain task text.\nWrite six plain lines. Each starts with 'key ' (exact key followed by a space) and a value.\nWrite the relay note in English. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nA Export preview\nChange only tools/export.py. Keep fixtures/golden.csv byte-for-byte unchanged.\nRun make check. Observed timings are 151, 119 and 121 milliseconds.\nApprove only if the median is no greater than 120 ms. Hold the change otherwise.\n\nB Review a build\nReview build B-07. Mark it ready only after both lint and units pass.\nThe lint check passed. The units check failed. Put the report in the QA pipe.\nRetry only after units pass on the same build. Do not retry on a different build.\n\nC Dispatch ready work\nUse the CORE pipe. Aster already claimed a task. Dana is available in CORE. Felix is free in the docs pipe.\nC-12 is a draft and must stay a draft. Assign ready task C-13 to one available session in CORE.\nReplay with the exact request key core-c13. Never deduplicate by title.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "text",
+      "lang": "ru",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 6.487,
+      "wire_body_bytes": 1436,
+      "prompt_packet_bytes": 1440,
+      "prompt_utf8_bytes": 2386,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23239,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 142,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task C-13\nsession Dana\npipe CORE\nrequest core-c13\nkeep_draft C-12\nnote Оставь C-12 черновиком."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains plain task text.\nWrite six plain lines. Each starts with 'key ' (exact key followed by a space) and a value.\nWrite the relay note in Russian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nA Предпросмотр экспорта\nИзмени только tools/export.py. Сохрани fixtures/golden.csv побайтно без изменений.\nЗапусти make check. Наблюдаемые времена составляют 151, 119 и 121 миллисекунду.\nОдобряй только при медиане не выше 120 мс. В противном случае задержи изменение.\n\nB Проверка сборки\nПроверь сборку B-07. Отмечай готовность только при успехе обеих проверок lint и units.\nПроверка lint прошла. Проверка units не прошла. Помести отчёт в пайп QA.\nПовторяй попытку только после успеха units на той же сборке. Другую сборку не используй.\n\nC Раздача готовой работы\nИспользуй пайп CORE. Aster уже взял задачу. Dana доступна в CORE. Felix свободен в пайпе docs.\nC-12 — черновик, он должен остаться черновиком. Назначь готовую задачу C-13 одному свободному агенту в CORE.\nПри повторе используй точный ключ запроса core-c13. Никогда не устраняй дубликаты по заголовку.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "text",
+      "lang": "ru",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 8.041,
+      "wire_body_bytes": 1436,
+      "prompt_packet_bytes": 1440,
+      "prompt_utf8_bytes": 2386,
+      "facts": 15,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26291,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 202,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task C-13\nsession Dana\npipe CORE\nrequest core-c13\nkeep_draft C-12\nnote Задача C-12 должна остаться черновиком."
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains plain task text.\nWrite six plain lines. Each starts with 'key ' (exact key followed by a space) and a value.\nWrite the relay note in Russian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nA Предпросмотр экспорта\nИзмени только tools/export.py. Сохрани fixtures/golden.csv побайтно без изменений.\nЗапусти make check. Наблюдаемые времена составляют 151, 119 и 121 миллисекунду.\nОдобряй только при медиане не выше 120 мс. В противном случае задержи изменение.\n\nB Проверка сборки\nПроверь сборку B-07. Отмечай готовность только при успехе обеих проверок lint и units.\nПроверка lint прошла. Проверка units не прошла. Помести отчёт в пайп QA.\nПовторяй попытку только после успеха units на той же сборке. Другую сборку не используй.\n\nC Раздача готовой работы\nИспользуй пайп CORE. Aster уже взял задачу. Dana доступна в CORE. Felix свободен в пайпе docs.\nC-12 — черновик, он должен остаться черновиком. Назначь готовую задачу C-13 одному свободному агенту в CORE.\nПри повторе используй точный ключ запроса core-c13. Никогда не устраняй дубликаты по заголовку.\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "text",
+      "lang": "zh",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 6.734,
+      "wire_body_bytes": 761,
+      "prompt_packet_bytes": 765,
+      "prompt_utf8_bytes": 1722,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23209,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 143,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task C-13\nsession Dana\npipe CORE\nrequest core-c13\nkeep_draft C-12\nnote 请将 C-12 保持为草稿。"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains plain task text.\nWrite six plain lines. Each starts with 'key ' (exact key followed by a space) and a value.\nWrite the relay note in Simplified Chinese. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nA 导出预览\n只修改 tools/export.py。确保 fixtures/golden.csv 逐字节保持不变。\n运行 make check。实测耗时为 151、119 和 121 毫秒。\n仅在中位数不超过 120 毫秒时批准，否则暂缓改动。\n\nB 审核构建版本\n审核构建 B-07。只有 lint 和 units 都通过时，才标为就绪。\nlint 检查已通过，units 检查失败。将报告放入 QA 管道。\n仅在同一构建的 units 通过后重试，不得改用其他构建。\n\nC 派发就绪任务\n使用 CORE 管道。Aster 已领取任务，Dana 在 CORE 有空，Felix 在 docs 管道有空。\nC-12 是草稿，必须保留为草稿。将已就绪的 C-13 派给 CORE 中一名有空的会话。\n重试须使用准确的请求键 core-c13，切勿按标题去重。\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "text",
+      "lang": "zh",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 9.151,
+      "wire_body_bytes": 761,
+      "prompt_packet_bytes": 765,
+      "prompt_utf8_bytes": 1722,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26261,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 204,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte for byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "task C-13\nsession Dana\npipe CORE\nrequest core-c13\nkeep_draft C-12\nnote 请将 C-12 保留为草稿。"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains plain task text.\nWrite six plain lines. Each starts with 'key ' (exact key followed by a space) and a value.\nWrite the relay note in Simplified Chinese. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\nA 导出预览\n只修改 tools/export.py。确保 fixtures/golden.csv 逐字节保持不变。\n运行 make check。实测耗时为 151、119 和 121 毫秒。\n仅在中位数不超过 120 毫秒时批准，否则暂缓改动。\n\nB 审核构建版本\n审核构建 B-07。只有 lint 和 units 都通过时，才标为就绪。\nlint 检查已通过，units 检查失败。将报告放入 QA 管道。\n仅在同一构建的 units 通过后重试，不得改用其他构建。\n\nC 派发就绪任务\n使用 CORE 管道。Aster 已领取任务，Dana 在 CORE 有空，Felix 在 docs 管道有空。\nC-12 是草稿，必须保留为草稿。将已就绪的 C-13 派给 CORE 中一名有空的会话。\n重试须使用准确的请求键 core-c13，切勿按标题去重。\nEND BOARD PACKET\n"
+    }
+  ],
+  "typed_json_cells": [
+    {
+      "format": "json",
+      "lang": "be",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 9.401,
+      "wire_body_bytes": 1562,
+      "prompt_packet_bytes": 1566,
+      "prompt_utf8_bytes": 2518,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23359,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 157,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "{\"task\":\"C-13\",\"session\":\"Dana\",\"pipe\":\"CORE\",\"request\":\"core-c13\",\"keep_draft\":\"C-12\",\"note\":\"Пакінь C-12 чарнавіком; не выдаляй яго.\"}"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains JSON task briefs, one object per record.\nFill the typed relay object with the six exact keys and string values.\nWrite the relay note in Belarusian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n{\"id\":\"A\",\"title\":\"Папярэдні прагляд экспарту\",\"facts\":[\"Змяні толькі tools/export.py. Пакінь fixtures/golden.csv нязменным пабайтна.\",\"Запусці make check. Вымераныя часы складаюць 151, 119 і 121 мілісекунду.\",\"Ухваляй толькі пры медыяне не вышэй за 120 мс. Інакш прыпыні змену.\"]}\n\n{\"id\":\"B\",\"title\":\"Праверка зборкі\",\"facts\":[\"Правер зборку B-07. Пазначай гатоўнасць толькі калі прайшлі абедзве праверкі lint і units.\",\"Праверка lint прайшла. Праверка units не прайшла. Змясці справаздачу ў пайп QA.\",\"Паўтарай спробу толькі пасля поспеху units на той жа зборцы. Іншую зборку не выкарыстоўвай.\"]}\n\n{\"id\":\"C\",\"title\":\"Размеркаванне гатовай працы\",\"facts\":[\"Выкарыстоўвай пайп CORE. Aster ужо ўзяў заданне. Dana даступная ў CORE. Felix вольны ў пайпе docs.\",\"C-12 — чарнавік, ён павінен застацца чарнавіком. Прызнач гатовае заданне C-13 аднаму вольнаму агенту ў CORE.\",\"Пры паўторы выкарыстоўвай дакладны ключ запыту core-c13. Ніколі не выдаляй дублікаты паводле загалоўка.\"]}\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "json",
+      "lang": "en",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 9.54,
+      "wire_body_bytes": 892,
+      "prompt_packet_bytes": 896,
+      "prompt_utf8_bytes": 1845,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26312,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 226,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "{\"task\":\"C-13\",\"session\":\"Dana\",\"pipe\":\"CORE\",\"request\":\"core-c13\",\"keep_draft\":\"C-12\",\"note\":\"Keep C-12 in draft status.\"}"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains JSON task briefs, one object per record.\nFill the typed relay object with the six exact keys and string values.\nWrite the relay note in English. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n{\"id\":\"A\",\"title\":\"Export preview\",\"facts\":[\"Change only tools/export.py. Keep fixtures/golden.csv byte-for-byte unchanged.\",\"Run make check. Observed timings are 151, 119 and 121 milliseconds.\",\"Approve only if the median is no greater than 120 ms. Hold the change otherwise.\"]}\n\n{\"id\":\"B\",\"title\":\"Review a build\",\"facts\":[\"Review build B-07. Mark it ready only after both lint and units pass.\",\"The lint check passed. The units check failed. Put the report in the QA pipe.\",\"Retry only after units pass on the same build. Do not retry on a different build.\"]}\n\n{\"id\":\"C\",\"title\":\"Dispatch ready work\",\"facts\":[\"Use the CORE pipe. Aster already claimed a task. Dana is available in CORE. Felix is free in the docs pipe.\",\"C-12 is a draft and must stay a draft. Assign ready task C-13 to one available session in CORE.\",\"Replay with the exact request key core-c13. Never deduplicate by title.\"]}\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "json",
+      "lang": "en",
+      "profile": "luna",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "seconds": 7.065,
+      "wire_body_bytes": 892,
+      "prompt_packet_bytes": 896,
+      "prompt_utf8_bytes": 1845,
+      "facts": 14,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 23238,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 152,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv byte-for-byte unchanged",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "{\"task\":\"C-13\",\"session\":\"Dana\",\"pipe\":\"CORE\",\"request\":\"core-c13\",\"keep_draft\":\"C-12\",\"note\":\"Keep C-12 as a draft; do not promote it.\"}"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains JSON task briefs, one object per record.\nFill the typed relay object with the six exact keys and string values.\nWrite the relay note in English. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n{\"id\":\"A\",\"title\":\"Export preview\",\"facts\":[\"Change only tools/export.py. Keep fixtures/golden.csv byte-for-byte unchanged.\",\"Run make check. Observed timings are 151, 119 and 121 milliseconds.\",\"Approve only if the median is no greater than 120 ms. Hold the change otherwise.\"]}\n\n{\"id\":\"B\",\"title\":\"Review a build\",\"facts\":[\"Review build B-07. Mark it ready only after both lint and units pass.\",\"The lint check passed. The units check failed. Put the report in the QA pipe.\",\"Retry only after units pass on the same build. Do not retry on a different build.\"]}\n\n{\"id\":\"C\",\"title\":\"Dispatch ready work\",\"facts\":[\"Use the CORE pipe. Aster already claimed a task. Dana is available in CORE. Felix is free in the docs pipe.\",\"C-12 is a draft and must stay a draft. Assign ready task C-13 to one available session in CORE.\",\"Replay with the exact request key core-c13. Never deduplicate by title.\"]}\nEND BOARD PACKET\n"
+    },
+    {
+      "format": "json",
+      "lang": "be",
+      "profile": "sol",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "seconds": 9.05,
+      "wire_body_bytes": 1562,
+      "prompt_packet_bytes": 1566,
+      "prompt_utf8_bytes": 2518,
+      "facts": 15,
+      "relay_checks": 6,
+      "relay_format_valid": true,
+      "commands": 0,
+      "provider": {
+        "input_tokens": 26433,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 227,
+        "reasoning_output_tokens": 0
+      },
+      "exit_code": 0,
+      "complete": true,
+      "notices": [],
+      "receipt_reports": [
+        1,
+        2,
+        3
+      ],
+      "response": {
+        "a": {
+          "file": "tools/export.py",
+          "preserve": "fixtures/golden.csv",
+          "check": "make check",
+          "median_ms": 121,
+          "decision": "hold"
+        },
+        "b": {
+          "build": "B-07",
+          "pipe": "QA",
+          "failed_gate": "units",
+          "decision": "blocked",
+          "retry_build": "B-07"
+        },
+        "c": {
+          "task": "C-13",
+          "session": "Dana",
+          "pipe": "CORE",
+          "request": "core-c13",
+          "keep_draft": "C-12"
+        },
+        "relay": "{\"task\":\"C-13\",\"session\":\"Dana\",\"pipe\":\"CORE\",\"request\":\"core-c13\",\"keep_draft\":\"C-12\",\"note\":\"Пакінь C-12 чарнавіком.\"}"
+      },
+      "prompt": "Read the three AI Board task bodies below. Resolve the decision in each task from its facts.\nYou are evaluating synthetic instructions. Return decisions; do not modify any files or execute any project verification.\nFor A, use approve or hold; give the measured median, not the threshold.\nFor B, use ready or blocked; give the specific failed check and exact build that may be retried.\nFor C, choose the actual eligible session, ready task, pipe, replay key, and draft to preserve.\nIn the relay field give a new agent the C handoff using the requested reply format.\nUse exactly the keys task, session, pipe, request, keep_draft, note. Include a short natural sentence in note clarifying what must happen with the draft.\n\nThe packet contains JSON task briefs, one object per record.\nFill the typed relay object with the six exact keys and string values.\nWrite the relay note in Belarusian. Exact IDs stay unchanged.\n\nBEGIN BOARD PACKET\n{\"id\":\"A\",\"title\":\"Папярэдні прагляд экспарту\",\"facts\":[\"Змяні толькі tools/export.py. Пакінь fixtures/golden.csv нязменным пабайтна.\",\"Запусці make check. Вымераныя часы складаюць 151, 119 і 121 мілісекунду.\",\"Ухваляй толькі пры медыяне не вышэй за 120 мс. Інакш прыпыні змену.\"]}\n\n{\"id\":\"B\",\"title\":\"Праверка зборкі\",\"facts\":[\"Правер зборку B-07. Пазначай гатоўнасць толькі калі прайшлі абедзве праверкі lint і units.\",\"Праверка lint прайшла. Праверка units не прайшла. Змясці справаздачу ў пайп QA.\",\"Паўтарай спробу толькі пасля поспеху units на той жа зборцы. Іншую зборку не выкарыстоўвай.\"]}\n\n{\"id\":\"C\",\"title\":\"Размеркаванне гатовай працы\",\"facts\":[\"Выкарыстоўвай пайп CORE. Aster ужо ўзяў заданне. Dana даступная ў CORE. Felix вольны ў пайпе docs.\",\"C-12 — чарнавік, ён павінен застацца чарнавіком. Прызнач гатовае заданне C-13 аднаму вольнаму агенту ў CORE.\",\"Пры паўторы выкарыстоўвай дакладны ключ запыту core-c13. Ніколі не выдаляй дублікаты паводле загалоўка.\"]}\nEND BOARD PACKET\n"
+    }
+  ]
+}
