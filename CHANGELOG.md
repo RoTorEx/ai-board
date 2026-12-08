@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Save pipe tasks as drafts and release them to the ready queue from the desktop or CLI.
 - Add a scoped agent CLI for project and worker bindings, inbox claims, attempt recovery and incremental reports.
 - Use the scoped interface in desktop worker and orchestrator handoffs.
 

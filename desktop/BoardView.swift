@@ -70,8 +70,20 @@ final class BoardModel: ObservableObject {
         if self.project?.id == project.id { pipeId = created.id }
     }
 
-    func send(_ title: String, body: String, to pipe: ProjectPipe) async throws {
-        _ = try await client.run(["enqueue", "--file", "-", "--", pipe.id, title], input: body)
+    func addTask(_ title: String, body: String, ready: Bool, to pipe: ProjectPipe) async throws {
+        var args = ["enqueue", "--file", "-"]
+        if !ready { args.append("--draft") }
+        _ = try await client.run(args + ["--", pipe.id, title], input: body)
+        await refresh()
+    }
+
+    func editDraft(_ task: PipeTask, title: String, body: String, in pipe: ProjectPipe) async throws {
+        _ = try await client.run(["edit-draft", "--file", "-", "--", pipe.id, String(task.id), title], input: body)
+        await refresh()
+    }
+
+    func setReady(_ ready: Bool, for task: PipeTask, in pipe: ProjectPipe) async throws {
+        _ = try await client.run(["set-readiness", pipe.id, String(task.id), ready ? "ready" : "draft"])
         await refresh()
     }
 
@@ -87,6 +99,7 @@ struct BoardView: View {
     @State private var choosingProject = false
     @State private var showingSettings = false
     @State private var form: BoardForm?
+    @State private var taskFilter: TaskFilter = .all
     @State private var copyLabel: String?
     @State private var actionError: String?
 
@@ -137,11 +150,16 @@ struct BoardView: View {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
+        .onChange(of: model.pipeId) { _ in taskFilter = .all }
         .sheet(item: $form) { form in
-            EditorSheet(form: form) { title, body in
+            EditorSheet(form: form) { title, body, ready in
                 switch form {
                 case .pipe(let project): try await model.create(title, in: project)
-                case .task(let pipe): try await model.send(title, body: body, to: pipe)
+                case .task(let pipe):
+                    try await model.addTask(title, body: body, ready: ready, to: pipe)
+                    taskFilter = .all
+                case .draft(let pipe, let task):
+                    try await model.editDraft(task, title: title, body: body, in: pipe)
                 }
             }
         }
@@ -177,7 +195,7 @@ struct BoardView: View {
                             }
                             Text(pipe.name).fontWeight(.medium).lineLimit(1)
                         }
-                        Text(pipe.queued > 0 ? "\(pipe.queued) queued · \(pipe.status)" : pipe.status)
+                        Text(pipe.queued > 0 ? "\(pipe.queued) ready · \(pipe.status)" : pipe.status)
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     .padding(.vertical, 4)
@@ -269,29 +287,68 @@ struct BoardView: View {
     }
 
     private func tasksColumn(_ pipe: ProjectPipe, tasks: [PipeTask]) -> some View {
-        PipeColumn(title: "Tasks", empty: tasks.isEmpty, emptyLabel: "No tasks queued") {
-            ForEach(tasks) { task in
-                EntryCard(title: task.title, detail: task.statusLine, bodyText: task.body,
-                          tint: task.status == "blocked" ? .orange : .secondary)
-                    .contextMenu {
-                        if task.status == "blocked" {
-                            Button("Requeue Task") {
-                                Task {
-                                    do { try await model.retry(task, in: pipe) }
-                                    catch { actionError = error.localizedDescription }
-                                }
+        let visible = tasks.filter(taskFilter.includes)
+        return PipeColumn(title: "Tasks", empty: visible.isEmpty, emptyLabel: taskFilter.emptyLabel) {
+            Picker("Filter tasks", selection: $taskFilter) {
+                Text("All").tag(TaskFilter.all)
+                Text("Drafts \(pipe.drafts)").tag(TaskFilter.drafts)
+                Text("Ready \(pipe.queued)").tag(TaskFilter.ready)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .padding([.horizontal, .bottom], 12)
+        } content: {
+            ForEach(visible) { task in
+                EntryCard(title: task.title, detail: task.detailLine, bodyText: task.body,
+                          tint: taskTint(task), badge: task.statusLabel) {
+                    if task.status == "draft" {
+                        HStack {
+                            Button("Edit Draft") { form = .draft(pipe, task) }
+                            Spacer()
+                            Button("Mark Ready") { changeReadiness(true, for: task, in: pipe) }
+                                .disabled(task.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }.controlSize(.small)
+                    } else if task.status == "queued" {
+                        Button("Return to Draft") { changeReadiness(false, for: task, in: pipe) }
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }
+                .contextMenu {
+                    if task.status == "blocked" {
+                        Button("Requeue Task") {
+                            Task {
+                                do { try await model.retry(task, in: pipe) }
+                                catch { actionError = error.localizedDescription }
                             }
                         }
                     }
+                }
             }
         }
     }
 
+    private func taskTint(_ task: PipeTask) -> Color {
+        switch task.status {
+        case "queued": return .green
+        case "running": return .blue
+        case "blocked": return .orange
+        default: return .secondary
+        }
+    }
+
+    private func changeReadiness(_ ready: Bool, for task: PipeTask, in pipe: ProjectPipe) {
+        Task {
+            do { try await model.setReady(ready, for: task, in: pipe) }
+            catch { actionError = error.localizedDescription }
+        }
+    }
+
     private func reportsColumn(_ reports: [PipeReport]) -> some View {
-        PipeColumn(title: "Reports", empty: reports.isEmpty, emptyLabel: "No reports yet") {
+        PipeColumn(title: "Reports", empty: reports.isEmpty, emptyLabel: "No reports yet", controls: {}) {
             ForEach(reports.reversed()) { report in
                 EntryCard(title: report.title, detail: report.statusLine,
-                          bodyText: report.body, tint: report.kind == "blocked" ? .orange : .secondary)
+                          bodyText: report.body, tint: report.kind == "blocked" ? .orange : .secondary) {}
             }
         }
     }
@@ -303,6 +360,26 @@ struct BoardView: View {
         Task {
             try? await Task.sleep(nanoseconds: 1_800_000_000)
             if copyLabel == label { copyLabel = nil }
+        }
+    }
+}
+
+private enum TaskFilter: Hashable {
+    case all, drafts, ready
+
+    func includes(_ task: PipeTask) -> Bool {
+        switch self {
+        case .all: return true
+        case .drafts: return task.status == "draft"
+        case .ready: return task.status == "queued"
+        }
+    }
+
+    var emptyLabel: String {
+        switch self {
+        case .all: return "No tasks yet"
+        case .drafts: return "No drafts"
+        case .ready: return "No tasks ready for work"
         }
     }
 }
@@ -386,15 +463,17 @@ private struct Placeholder: View {
     }
 }
 
-private struct PipeColumn<Content: View>: View {
+private struct PipeColumn<Controls: View, Content: View>: View {
     let title: String
     let empty: Bool
     let emptyLabel: String
+    @ViewBuilder let controls: () -> Controls
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(title).font(.headline).padding(14)
+            controls()
             if empty {
                 Text(emptyLabel).foregroundStyle(.secondary).font(.callout).padding(.horizontal, 14)
             } else {
@@ -407,17 +486,34 @@ private struct PipeColumn<Content: View>: View {
     }
 }
 
-private struct EntryCard: View {
+private struct EntryCard<Actions: View>: View {
     let title: String
     let detail: String
     let bodyText: String
     let tint: Color
+    var badge: String? = nil
+    @ViewBuilder let actions: () -> Actions
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.callout.weight(.semibold))
-            Text(detail).font(.caption).foregroundStyle(tint)
-            Text(bodyText).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.callout.weight(.semibold))
+                if let badge {
+                    Spacer(minLength: 4)
+                    Text(badge)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(tint.opacity(0.13), in: Capsule())
+                        .fixedSize()
+                }
+            }
+            Text(detail).font(.caption).foregroundStyle(badge == nil ? tint : .secondary)
+            if !bodyText.isEmpty {
+                Text(bodyText).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            actions()
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -428,33 +524,52 @@ private struct EntryCard: View {
 private enum BoardForm: Identifiable {
     case pipe(Project)
     case task(ProjectPipe)
+    case draft(ProjectPipe, PipeTask)
 
     var id: String {
         switch self {
         case .pipe(let project): return "project-" + project.id
         case .task(let pipe): return "pipe-" + pipe.id
+        case .draft(_, let task): return "draft-\(task.id)"
         }
     }
 
     var isTask: Bool {
-        if case .task = self { return true }
-        return false
+        if case .pipe = self { return false }
+        return true
+    }
+
+    var heading: String {
+        switch self {
+        case .pipe: return "New Pipe"
+        case .task: return "New Task"
+        case .draft: return "Edit Draft"
+        }
     }
 }
 
 private struct EditorSheet: View {
     let form: BoardForm
-    let save: (String, String) async throws -> Void
+    let save: (String, String, Bool) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var details = ""
+    @State private var ready = false
     @State private var saving = false
     @State private var error: String?
     @FocusState private var titleFocused: Bool
 
+    private var saveLabel: String {
+        switch form {
+        case .pipe: return "Create Pipe"
+        case .task: return ready ? "Queue Task" : "Save Draft"
+        case .draft: return "Save Changes"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(form.isTask ? "New Task" : "New Pipe").font(.headline)
+            Text(form.heading).font(.headline)
             TextField(form.isTask ? "Task title" : "Pipe name", text: $title)
                 .focused($titleFocused)
             if form.isTask {
@@ -464,26 +579,35 @@ private struct EditorSheet: View {
                         .border(.quaternary).accessibilityLabel("Instructions")
                 }
             }
+            if case .task = form {
+                Toggle("Ready for work", isOn: $ready).disabled(saving)
+            }
             if let error { Text(error).font(.callout).foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
-                Button(form.isTask ? "Send Task" : "Create Pipe") { submit() }
+                Button(saveLabel) { submit() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                              (form.isTask && details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                              (ready && details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
         }
         .padding(18)
         .frame(width: 395)
-        .onAppear { titleFocused = true }
+        .onAppear {
+            if case .draft(_, let task) = form {
+                title = task.title
+                details = task.body
+            }
+            titleFocused = true
+        }
     }
 
     private func submit() {
         saving = true
         Task {
             do {
-                try await save(title, details)
+                try await save(title, details, ready)
                 dismiss()
             } catch {
                 self.error = error.localizedDescription

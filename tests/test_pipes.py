@@ -6,7 +6,11 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
+
+from aiboard import pipes
+from aiboard.store import connect_database
 
 
 CLI = Path(__file__).resolve().parents[1] / "ai-board"
@@ -73,6 +77,45 @@ class PipeTests(unittest.TestCase):
         self.assertEqual(self.pipe("reports", foreign)["reports"], [])
         self.assertIsNone(self.pipe("claim", worker, "--wait", 0.1))
         self.assertFalse(self.pipe("list", "--project", "personal/fixture")["pipes"][0]["waiting"])
+
+    def test_draft_upgrade_preserves_the_queue_and_waits_for_release(self):
+        old_schema = list(pipes.SCHEMA)
+        old_schema[1] = old_schema[1].replace("'draft',", "")
+        connect_database(self.path, self.root, pipes.APPLICATION_ID, old_schema).close()
+        pipe, worker = self.worker()
+        completed = self.pipe("enqueue", pipe, "Prior task", "--text", "Produce evidence.")["id"]
+        self.pipe("claim", worker)
+        self.pipe("report", worker, completed, 1, "done", "--text", "Existing report")
+        with closing(pipes.connect(self.path)) as db:
+            ready = pipes.enqueue(db, pipe, "Existing assignment", "Existing brief", request="existing")
+        before = self.pipe("list", "--selected", pipe)["detail"]
+
+        draft = self.pipe("enqueue", pipe, "A work in progress", "--draft", "--text", "")["id"]
+        after = self.pipe("list", "--selected", pipe)
+        self.assertEqual(after["detail"]["tasks"][1:], before["tasks"])
+        self.assertEqual(after["detail"]["reports"], before["reports"])
+        self.assertEqual((after["pipes"][0]["drafts"], after["pipes"][0]["queued"]), (1, 1))
+        with closing(pipes.connect(self.path)) as db:
+            self.assertEqual(pipes.enqueue(db, pipe, "Existing assignment", "Existing brief", request="existing"), ready)
+            self.assertIsNone(db.execute("PRAGMA foreign_key_check").fetchone())
+        self.assertEqual(self.pipe("claim", worker)["id"], ready["id"])
+        self.pipe("report", worker, ready["id"], 1, "done", "--text", "Existing assignment accepted")
+        self.assertIsNone(self.pipe("claim", worker))
+        self.assertIn("add instructions", self.command("pipe", "set-readiness", pipe, draft, "ready", ok=False))
+
+        revision = self.pipe("list", "--selected", pipe)["detail_revision"]
+        self.pipe("edit-draft", pipe, draft, "Ready after review", "--text", "Now finish the task.")
+        changed = self.pipe("list", "--selected", pipe, "--known-detail", revision)
+        self.assertEqual(changed["detail"]["tasks"][0]["body"], "Now finish the task.")
+        with subprocess.Popen([sys.executable, CLI, "pipe", "claim", worker, "--wait", "5"],
+                              env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as waiter:
+            self.wait_until_registered()
+            self.pipe("set-readiness", pipe, draft, "ready")
+            output, error = waiter.communicate(timeout=6)
+            self.assertEqual(waiter.returncode, 0, error)
+            picked = json.loads(output)
+        self.assertEqual((picked["id"], picked["attempt"], picked["title"]), (draft, 1, "Ready after review"))
+        self.assertIn("unclaimed", self.command("pipe", "set-readiness", pipe, draft, "draft", ok=False))
 
     def test_claim_and_retry_fence_stale_attempts_across_processes(self):
         pipe, worker = self.worker()

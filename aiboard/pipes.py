@@ -2,9 +2,11 @@
 
 import hashlib
 import json
+import sqlite3
 import subprocess
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -15,16 +17,17 @@ DEFAULT_DB = Path.home() / ".local/state/ai-board/pipes.db"
 DEFAULT_HOP = Path.home() / ".toolbelt/hop/bin/hop"
 APPLICATION_ID = 0x41495045  # AIPE
 REPORT_KINDS = ("progress", "blocked", "done")
+TASK_SCHEMA = """CREATE TABLE {table} (
+    id INTEGER PRIMARY KEY, pipe_id TEXT NOT NULL REFERENCES pipes(id),
+    title TEXT NOT NULL, body TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('draft','queued','running','blocked','done')),
+    attempt INTEGER NOT NULL DEFAULT 0, queued_at TEXT NOT NULL, claimed_at TEXT)"""
 SCHEMA = (
     """CREATE TABLE pipes (
         id TEXT PRIMARY KEY NOT NULL, project TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE,
         worker TEXT NOT NULL UNIQUE, attached_at TEXT, wait_id TEXT, waiting_until TEXT,
         UNIQUE(project, name))""",
-    """CREATE TABLE pipe_tasks (
-        id INTEGER PRIMARY KEY, pipe_id TEXT NOT NULL REFERENCES pipes(id),
-        title TEXT NOT NULL, body TEXT NOT NULL,
-        status TEXT NOT NULL CHECK(status IN ('queued','running','blocked','done')),
-        attempt INTEGER NOT NULL DEFAULT 0, queued_at TEXT NOT NULL, claimed_at TEXT)""",
+    TASK_SCHEMA.format(table="pipe_tasks"),
     "CREATE INDEX pipe_tasks_inbox ON pipe_tasks(pipe_id, status, queued_at, id)",
     "CREATE UNIQUE INDEX one_running_task ON pipe_tasks(pipe_id) WHERE status = 'running'",
     """CREATE TABLE pipe_reports (
@@ -123,17 +126,52 @@ def replace_worker(db, pipe):
     return dict(id=pipe)
 
 
-def body_text(value):
-    if not value.strip() or "\x00" in value:
+def body_text(value, *, allow_empty=False):
+    if "\x00" in value or (not allow_empty and not value.strip()):
         raise ValueError("provide non-empty task or report text")
     return value
 
 
-def enqueue(db, pipe, title, body, request=None):
-    title, body = clean(title, "task title"), body_text(body)
+def supports_drafts(db):
+    definition = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='pipe_tasks'").fetchone()
+    return "'draft'" in definition["sql"]
+
+
+@contextmanager
+def task_write(db, *, draft):
+    if not draft or supports_drafts(db):
+        with transaction(db, write=True):
+            yield
+        return
+
+    # Older boards constrain the status values. Keep their table name, IDs and
+    # foreign keys so that released clients still see the same ready queue.
+    db.execute("PRAGMA foreign_keys=OFF")
+    try:
+        with transaction(db, write=True):
+            if not supports_drafts(db):
+                objects = db.execute("""SELECT sql FROM sqlite_master WHERE tbl_name='pipe_tasks'
+                                        AND type IN ('index','trigger') AND sql IS NOT NULL
+                                        ORDER BY type, name""").fetchall()
+                db.execute(TASK_SCHEMA.format(table="pipe_tasks_with_drafts"))
+                db.execute("""INSERT INTO pipe_tasks_with_drafts
+                              SELECT id, pipe_id, title, body, status, attempt, queued_at, claimed_at FROM pipe_tasks""")
+                db.execute("DROP TABLE pipe_tasks")
+                db.execute("ALTER TABLE pipe_tasks_with_drafts RENAME TO pipe_tasks")
+                for entry in objects:
+                    db.execute(entry["sql"])
+            yield
+            if db.execute("PRAGMA foreign_key_check").fetchone():
+                raise sqlite3.IntegrityError("draft upgrade could not preserve the task references")
+    finally:
+        db.execute("PRAGMA foreign_keys=ON")
+
+
+def enqueue(db, pipe, title, body, request=None, *, draft=False):
+    title, body = clean(title, "task title"), body_text(body, allow_empty=draft)
     if request is not None:
         request = clean(request, "assignment request")
-    with transaction(db, write=True):
+    with task_write(db, draft=draft):
         get_pipe(db, pipe)
         if request is not None:
             db.execute("""CREATE TABLE IF NOT EXISTS pipe_assignment_requests (
@@ -146,11 +184,39 @@ def enqueue(db, pipe, title, body, request=None):
                 if (prior["title"], prior["body"]) != (title, body):
                     raise ValueError("this assignment request already has different task text")
                 return dict(id=prior["id"], pipe_id=pipe)
-        row = db.execute("INSERT INTO pipe_tasks(pipe_id,title,body,status,queued_at) VALUES (?,?,?,'queued',?)",
-                         (pipe, title, body, utcstamp()))
+        row = db.execute("INSERT INTO pipe_tasks(pipe_id,title,body,status,queued_at) VALUES (?,?,?,?,?)",
+                         (pipe, title, body, "draft" if draft else "queued", utcstamp()))
         if request is not None:
             db.execute("INSERT INTO pipe_assignment_requests VALUES (?,?,?)", (pipe, request, row.lastrowid))
     return dict(id=row.lastrowid, pipe_id=pipe)
+
+
+def set_readiness(db, pipe, task, ready):
+    status = "queued" if ready else "draft"
+    with task_write(db, draft=not ready):
+        row = db.execute("SELECT status, body, queued_at FROM pipe_tasks WHERE pipe_id=? AND id=?",
+                         (pipe, task)).fetchone()
+        if row is None:
+            raise ValueError("unknown task in this pipe")
+        if row["status"] not in ("draft", "queued"):
+            raise ValueError("readiness can only change for a draft or an unclaimed ready task")
+        if row["status"] != status:
+            if ready and not row["body"].strip():
+                raise ValueError("add instructions before marking the task ready")
+            db.execute("UPDATE pipe_tasks SET status=?, queued_at=? WHERE id=?",
+                       (status, utcstamp() if ready else row["queued_at"], task))
+    return dict(id=task, status=status)
+
+
+def edit_draft(db, pipe, task, title, body):
+    title, body = clean(title, "task title"), body_text(body, allow_empty=True)
+    with transaction(db, write=True):
+        updated = db.execute("""UPDATE pipe_tasks SET title=?, body=?, queued_at=?
+                                WHERE pipe_id=? AND id=? AND status='draft'""",
+                             (title, body, utcstamp(), pipe, task))
+        if not updated.rowcount:
+            raise ValueError("only a draft in this pipe can be edited")
+    return dict(id=task, status="draft")
 
 
 def running_task(db, pipe):
@@ -275,6 +341,7 @@ def overview(db, project, selected, known_detail=None):
     with transaction(db):
         rows = db.execute("""
             SELECT p.id, p.name, p.project, p.attached_at, p.waiting_until,
+                COUNT(CASE WHEN t.status='draft' THEN 1 END) AS drafts,
                 COUNT(CASE WHEN t.status='queued' THEN 1 END) AS queued,
                 COUNT(CASE WHEN t.status='running' THEN 1 END) AS running,
                 COUNT(CASE WHEN t.status='blocked' THEN 1 END) AS blocked

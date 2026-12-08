@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from . import pipes
-from .pipe_cli import claim_with_signals, input_options, read_body
+from .pipe_cli import add_draft_parsers, claim_with_signals, input_options, read_body
 from .store import transaction
 
 
@@ -40,12 +40,14 @@ def add_parser(commands):
     task = actions.add_parser("task", help="read one task and its full brief in the bound scope")
     task.add_argument("session")
     task.add_argument("id", type=int, metavar="TASK")
-    assign = actions.add_parser("assign", help="queue one task, replay-safe with --request")
+    assign = actions.add_parser("assign", help="create a ready task or a draft, replay-safe with --request")
     assign.add_argument("session")
     assign.add_argument("pipe", help="pipe ID or name in the bound project")
     assign.add_argument("title")
     assign.add_argument("--request", help="stable request key to reuse if the response is lost")
+    assign.add_argument("--draft", action="store_true", help="save without making the task available to a worker")
     input_options(assign)
+    add_draft_parsers(actions, scoped=True)
     retry = actions.add_parser("retry", help="put a blocked or interrupted attempt back in its pipe")
     retry.add_argument("session")
     retry.add_argument("pipe", help="pipe ID or name in the bound project")
@@ -186,18 +188,19 @@ def received_task(task):
 def status(db, scope):
     rows = pipes.overview(db, scope["project"], None)["pipes"]
     if "worker" not in scope:
-        return [dict(id=row["id"], name=row["name"], queued=row["queued"], running=row["running"],
+        return [dict(id=row["id"], name=row["name"], drafts=row["drafts"], queued=row["queued"], running=row["running"],
                      blocked=row["blocked"], waiting=row["waiting"], attached=bool(row["attached_at"])) for row in rows]
     row = next(row for row in rows if row["id"] == scope["pipe"])
     state = "busy" if row["running"] else "ready" if row["queued"] else "idle"
     return dict(state=state, queued=row["queued"], blocked=row["blocked"], waiting=row["waiting"])
 
 
-def task_page(db, pipe, args):
+def task_page(db, pipe, args, *, include_drafts):
     check_page(args.after, args.limit)
     tasks = [dict(row) for row in db.execute("""
-        SELECT id, title, status, attempt FROM pipe_tasks WHERE pipe_id=? AND id>? ORDER BY id LIMIT ?""",
-        (pipe, args.after, args.limit))]
+        SELECT id, title, status, attempt FROM pipe_tasks
+        WHERE pipe_id=? AND id>? AND (? OR status!='draft') ORDER BY id LIMIT ?""",
+        (pipe, args.after, include_drafts, args.limit))]
     return dict(tasks=tasks, cursor=tasks[-1]["id"] if tasks else args.after)
 
 
@@ -205,7 +208,7 @@ def task_detail(db, scope, task):
     row = db.execute("""
         SELECT t.id, p.name AS pipe, t.title, t.body, t.status, t.attempt
         FROM pipe_tasks t JOIN pipes p ON p.id=t.pipe_id
-        WHERE t.id=? AND p.project=? AND (? IS NULL OR p.id=?)""",
+        WHERE t.id=? AND p.project=? AND (? IS NULL OR (p.id=? AND t.status!='draft'))""",
         (task, scope["project"], scope.get("pipe"), scope.get("pipe"))).fetchone()
     if row is None:
         raise ValueError("that task is outside this agent binding")
@@ -248,14 +251,18 @@ def perform(db, database, args, scope):
             return task_detail(db, scope, args.id)
         pipe = resolve_pipe(db, scope, args.pipe)
         if action == "tasks":
-            return task_page(db, pipe, args)
+            return task_page(db, pipe, args, include_drafts="worker" not in scope)
     if action == "reports":
         return pipes.reports(db, pipe, args.after, args.limit, args.wait)
     if "worker" in scope:
         raise ValueError(f"{action} requires a project orchestrator binding")
     if action == "retry":
         return pipes.retry(db, pipe, *receipt_parts(args.receipt))
-    return pipes.enqueue(db, pipe, args.title, read_body(args), request=args.request)
+    if action == "set-readiness":
+        return pipes.set_readiness(db, pipe, args.task, args.state == "ready")
+    if action == "edit-draft":
+        return pipes.edit_draft(db, pipe, args.task, args.title, read_body(args))
+    return pipes.enqueue(db, pipe, args.title, read_body(args), request=args.request, draft=args.draft)
 
 
 def run(args):

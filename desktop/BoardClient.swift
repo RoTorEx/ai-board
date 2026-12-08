@@ -17,6 +17,7 @@ struct ProjectCatalog: Decodable {
 struct ProjectPipe: Decodable, Identifiable, Equatable {
     let id: String
     let name: String
+    let drafts: Int
     let queued: Int
     let running: Int
     let blocked: Int
@@ -41,8 +42,16 @@ struct PipeTask: Decodable, Identifiable, Equatable {
     let status: String
     let attempt: Int
 
-    var statusLine: String {
-        let label = "#\(id) · \(status.capitalized)"
+    var statusLabel: String {
+        switch status {
+        case "queued": return "Ready"
+        case "running": return "In Progress"
+        default: return status.capitalized
+        }
+    }
+
+    var detailLine: String {
+        let label = "#\(id)"
         return attempt > 1 ? "\(label) · Attempt \(attempt)" : label
     }
 }
@@ -167,7 +176,8 @@ actor BoardClient {
         return [
             "Coordinate this project in AI Board. Run \(command) and keep the returned session as SESSION.",
             "Reuse the command prefix through agent.",
-            "Use 'status SESSION' to see pipes and 'assign SESSION PIPE TITLE --request KEY --text BODY' to assign.",
+            "Use 'status SESSION' to see pipes and 'assign SESSION PIPE TITLE --request KEY --draft --text BODY' to save a draft.",
+            "Use 'set-readiness SESSION PIPE TASK ready' when asked to release a draft.",
             "Keep one stable key per intended task and reuse it after a lost response.",
             "Read results with 'reports SESSION PIPE --after CURSOR', starting at 0.",
             "Add '--wait 60' to wait for a new report during this turn.",

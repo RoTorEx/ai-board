@@ -15,6 +15,19 @@ def input_options(parser):
     source.add_argument("--file", help="read Markdown from a UTF-8 file or - for stdin")
 
 
+def add_draft_parsers(actions, *, scoped=False):
+    readiness = actions.add_parser("set-readiness", help="mark a task ready or return it to draft before pickup")
+    edit = actions.add_parser("edit-draft", help="update the title and instructions of a draft")
+    for parser in (readiness, edit):
+        if scoped:
+            parser.add_argument("session")
+        parser.add_argument("pipe")
+        parser.add_argument("task", type=int, metavar="TASK")
+    readiness.add_argument("state", choices=("draft", "ready"))
+    edit.add_argument("title")
+    input_options(edit)
+
+
 def add_parser(commands):
     root = commands.add_parser("pipe", help="project task inboxes and worker reports")
     actions = root.add_subparsers(dest="pipe_action", required=True)
@@ -29,10 +42,12 @@ def add_parser(commands):
     overview.add_argument("--known-detail", metavar="REVISION", help="omit selected detail when this revision matches")
     actions.add_parser("invite", help="get the worker reference for a pipe").add_argument("pipe")
     actions.add_parser("replace-worker", help="retire the current worker reference").add_argument("pipe")
-    assign = actions.add_parser("enqueue", help="send a task to one pipe")
+    assign = actions.add_parser("enqueue", help="create a ready task or a draft")
     assign.add_argument("pipe")
     assign.add_argument("title")
+    assign.add_argument("--draft", action="store_true", help="save without making the task available to a worker")
     input_options(assign)
+    add_draft_parsers(actions)
     actions.add_parser("attach", help="join a pipe and get worker instructions").add_argument("worker")
     pick = actions.add_parser("claim", help="claim one task or return JSON null")
     pick.add_argument("worker")
@@ -103,7 +118,11 @@ def run(db, args):
     elif action == "replace-worker":
         result = pipes.replace_worker(db, args.pipe)
     elif action == "enqueue":
-        result = pipes.enqueue(db, args.pipe, args.title, read_body(args))
+        result = pipes.enqueue(db, args.pipe, args.title, read_body(args), draft=args.draft)
+    elif action == "set-readiness":
+        result = pipes.set_readiness(db, args.pipe, args.task, args.state == "ready")
+    elif action == "edit-draft":
+        result = pipes.edit_draft(db, args.pipe, args.task, args.title, read_body(args))
     elif action == "claim":
         result = claim_with_signals(db, args.worker, args.wait)
     elif action == "current":

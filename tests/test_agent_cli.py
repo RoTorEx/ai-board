@@ -59,6 +59,27 @@ class AgentCLITests(unittest.TestCase):
         foreign = self.call("pipe", "enqueue", self.foreign_pipe, "Outside", "--text", "Other project.")
         self.call("agent", "task", session, foreign["id"], error="outside this agent binding")
 
+    def test_orchestrator_controls_drafts_before_worker_pickup(self):
+        coordinator = self.call("agent", "bind", "--project", "personal/lab")["session"]
+        worker = self.call("agent", "bind", "--worker", self.worker)["session"]
+        request = ("agent", "assign", coordinator, "Review", "Draft review", "--request", "review-draft")
+        task = self.call(*request, "--draft", "--text", "An unfinished brief.")["id"]
+        self.assertEqual(self.call(*request, "--text", "An unfinished brief.")["id"], task)
+        self.assertEqual(self.call("agent", "status", coordinator)[0]["drafts"], 1)
+        self.assertEqual(self.call("agent", "status", worker)["state"], "idle")
+        self.assertEqual(self.call("agent", "tasks", worker)["tasks"], [])
+        self.call("agent", "task", worker, task, error="outside this agent binding")
+        self.call("agent", "set-readiness", worker, "Review", task, "ready", error="requires a project orchestrator")
+        self.call("agent", "edit-draft", coordinator, "Review", task, "Approved review",
+                  "--text", "Run the checks.")
+        self.call("agent", "set-readiness", coordinator, "Review", task, "ready")
+        self.assertEqual(self.call("agent", "tasks", worker)["tasks"][0]["id"], task)
+        self.call("agent", "set-readiness", coordinator, "Review", task, "draft")
+        self.assertEqual(self.call("agent", "take", worker), {"state": "idle"})
+        self.call("agent", "set-readiness", coordinator, "Review", task, "ready")
+        taken = self.call("agent", "take", worker)
+        self.assertEqual((taken["receipt"], taken["body"]), (f"{task}.1", "Run the checks."))
+
     def test_worker_checkout_status_and_stale_receipt(self):
         self.call("agent", "bind", "--worker", self.worker, cwd=self.other, error="registered project checkout")
         session = self.call("agent", "bind", "--worker", self.worker)["session"]
