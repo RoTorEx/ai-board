@@ -118,6 +118,8 @@ The database stores each pipe with its Hop project key, each task and session wi
 
 ## Agent CLI
 
+For setup, direct session assignment, and terminal examples, see the [pipe quick start](docs/agent-pipes-quickstart.md).
+
 The current source includes `ai-board agent`. An agent can use it without the window. Install a development CLI with `make install-local PREFIX="$HOME/.toolbelt/ai-board"`, or use the `Contents/Resources/ai-board.pyz` in a desktop build that includes it. Check with `ai-board agent --help`.
 
 The window's **Attach Agent** prompt carries its exact CLI, database, Hop project and worker invitation. Submit it once from the agent's intended project checkout. The agent keeps the returned AI Board `session` handle for later turns. The optional external `--session-id` identifies the terminal session on the board. When omitted, the board uses the initial binding handle. To reconnect, use the saved handle or bind with the same vendor and session ID.
