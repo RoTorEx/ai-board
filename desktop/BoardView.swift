@@ -85,6 +85,7 @@ final class BoardModel: ObservableObject {
 struct BoardView: View {
     @StateObject private var model = BoardModel()
     @State private var choosingProject = false
+    @State private var showingSettings = false
     @State private var form: BoardForm?
     @State private var copyLabel: String?
     @State private var actionError: String?
@@ -184,6 +185,20 @@ struct BoardView: View {
                 }
             }
             .listStyle(.sidebar)
+            Divider()
+            Button {
+                showingSettings.toggle()
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+            }
+            .buttonStyle(.borderless)
+            .keyboardShortcut(",", modifiers: .command)
+            .popover(isPresented: $showingSettings, arrowEdge: .trailing) {
+                BoardSettings(updater: .shared)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 11)
         }
         .background(.regularMaterial)
     }

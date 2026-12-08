@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Add a native macOS window with Hop projects, worker pipes and live reports.
+- Package signed Apple Silicon app bundles and provide a checksum-verified installer and updater.
+- Show the installed version in the board's settings.
+
 ## [0.0.1] - 2026-12-05
 
 - Use -V for version, -v for diagnostics on stderr, and --help for help.

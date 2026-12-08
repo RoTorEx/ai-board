@@ -81,10 +81,12 @@ def main():
         return
     if len(sys.argv) != 1:
         raise ValueError("Use make release VERSION=X.Y.Z")
-    if git("branch", "--show-current") != "main" or git("status", "--porcelain"):
-        raise ValueError("Release requires a clean main worktree and index")
+    if git("branch", "--show-current") != "main" or git("status", "--porcelain", "--untracked-files=no"):
+        raise ValueError("Release requires main with a clean tracked worktree and index")
+    if git("ls-files", "--others", "--exclude-standard", "--", "aiboard", "desktop", "tests", "tools", ".github"):
+        raise ValueError("Release sources contain untracked files")
     head = git("rev-parse", "HEAD")
-    git("fetch", "origin", "main")
+    git("fetch", "--no-tags", "origin", "main")
     if head != git("rev-parse", "FETCH_HEAD"):
         raise ValueError("Synchronize main with origin/main first")
 

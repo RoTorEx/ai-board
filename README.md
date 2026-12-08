@@ -15,17 +15,20 @@ make install-local
 
 The default executable is `~/.ai-board/bin/ai-board`. Use `python3 install.py --dir PATH` or `AI_BOARD_INSTALL_DIR` to choose another root. An explicit directory takes precedence. Use `python3 install.py --toolbelt` to install in Toolbelt and maintain a launcher under `~/.local/bin`. The SQLite board has its own data location.
 
-`ai-board -V`, `--version` and `version` report the zipapp version. This unreleased checkout uses `0.0.0+local`. `ai-board update` follows a marked installation or the existing Toolbelt path. Override the destination with `AI_BOARD_HOME` or `update --dir PATH`. The installer records a GitHub origin when available. `AI_BOARD_RELEASE_REPO=OWNER/REPO` can select an explicit source. The updater expects `ai-board.pyz` and `ai-board.pyz.sha256` on a stable GitHub release and checks the downloaded version before replacement.
+`ai-board -V`, `--version` and `version` report the zipapp version. `ai-board update` follows a marked installation or the existing Toolbelt path. Override the destination with `AI_BOARD_HOME` or `update --dir PATH`. The installer records a GitHub origin when available. `AI_BOARD_RELEASE_REPO=OWNER/REPO` can select an explicit source. The updater expects `ai-board.pyz` and `ai-board.pyz.sha256` on a stable GitHub release and checks the downloaded version before replacement.
 
 ## Release
 
-Prepare the approved version from clean, synchronized main with the prompt
+Prepare the approved version from synchronized main with clean tracked files,
+index and release sources. Use the prompt
 in `make release` or with `make release VERSION=0.1.0`. The command accepts
 stable, alpha, beta and rc tags and checks the final metadata. Review the
 release commit and its annotated tag before running `make release-push`.
 
-`make package` builds `ai-board.pyz` and `ai-board.pyz.sha256`. The GitHub
-tag workflow publishes both assets and verifies the stable channel.
+`make package` builds `ai-board.pyz` and its SHA-256 file. On Apple Silicon,
+`make package-desktop` builds the ad-hoc-signed macOS ZIP, SHA-256 file and
+standalone installer. The tag workflow verifies them on macOS, publishes the
+assets together and checks the stable channel.
 
 ## Work and handoff
 
@@ -79,14 +82,27 @@ On macOS, Gemini CLI 0.71.1 with Seatbelt enabled needs the board directory in i
 
 Tables target a monospace font with one-cell ambiguous characters and two-cell emoji presentation. The renderer keeps combining marks, emoji modifiers, flags, keycaps and joined emoji together. Eight-cell tab stops after fallback glyphs align borders in plain text. Fenced Markdown expands these stops to spaces. The project view fits in 117 terminal columns. Window size, font choice and a terminal's ambiguous-width setting control the final display.
 
-## Desktop pipes pilot
+## Desktop app
 
-On macOS 13 or later with Xcode command-line tools, build and open the desktop window.
+On an Apple Silicon Mac with macOS 13 or later and Xcode command-line tools, install the current [GitHub release](https://github.com/RoTorEx/ai-board/releases).
 
 ```sh
-make desktop
-open ".build/AI Board.app"
+curl -fsSLo /tmp/ai-board-install.py \
+  https://github.com/RoTorEx/ai-board/releases/latest/download/ai-board-install.py
+/usr/bin/python3 /tmp/ai-board-install.py --system
 ```
+
+The installer verifies the archive checksum, bundle signature and version, then opens `/Applications/AI Board.app`. Omit `--system` to install for your user account in `~/Applications`, or pass `--version X.Y.Z` to select an exact published version. Launch **AI Board** from Spotlight or Applications. **Settings → Update…** installs a newer stable release and reopens the app. The settings footer shows the installed version.
+
+To install or refresh a development build from the current checkout, run:
+
+```sh
+make reinstall
+```
+
+This runs the checks, builds and verifies the app, installs it at `/Applications/AI Board.app` and opens it. Set `DESKTOP_INSTALL_DIR="$HOME/Applications"` when running Make to install for your user account instead.
+
+Use `make desktop` to build a standalone test bundle in `.build` without installing it. The CLI installer and updater described above have their own destination.
 
 Choose a Hop project, add a named pipe for a worker, and drag **Attach Worker** into an agent's input or click it to copy the prompt. Submit the prompt in the intended session. Use **Copy Orchestrator Prompt** in the project toolbar to give another session the commands for assigning tasks and reading reports. New tasks can also be sent from the window. **Tasks** and **Reports** refresh while the window is open.
 
