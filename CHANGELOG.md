@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-08
+
 - Add a native macOS window with Hop projects, worker pipes and live reports.
 - Package signed Apple Silicon app bundles and provide a checksum-verified installer and updater.
 - Show the installed version in the board's settings.
