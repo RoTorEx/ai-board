@@ -254,7 +254,9 @@ struct BoardView: View {
                 Label("Attach Worker", systemImage: "link")
             }
             .onDrag { NSItemProvider(object: prompt as NSString) }
-            .help("Drag into an agent’s input or click to copy the worker prompt")
+            .disabled(!project.available)
+            .help(project.available ? "Drag into an agent’s input or click to copy the worker prompt"
+                  : "Restore the project in Hop to connect a worker")
             Button {
                 form = .task(pipe)
             } label: {

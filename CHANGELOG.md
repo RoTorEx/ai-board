@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Add a scoped agent CLI for project and worker bindings, inbox claims, attempt recovery and incremental reports.
+- Use the scoped interface in desktop worker and orchestrator handoffs.
+
 ## [0.1.0] - 2026-12-08
 
 - Add a native macOS window with Hop projects, worker pipes and live reports.

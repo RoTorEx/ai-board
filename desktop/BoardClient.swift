@@ -148,18 +148,35 @@ actor BoardClient {
     }
 
     nonisolated func workerPrompt(_ worker: String, project: Project) -> String {
-        let command = shellCommand(["attach", worker])
-        let location = project.path.map { " Hop lists its primary checkout at \(quote($0))." } ?? ""
-        return "Join this AI Board pipe as its worker for \(quote(project.id)).\(location) Confirm the intended project checkout before applying tasks. Run \(command) and follow the instructions it returns."
+        let command = shellCommand(["agent", "bind", "--worker", worker])
+        let location = project.path.map { " Hop lists the primary checkout at \(quote($0))." } ?? ""
+        return [
+            "Work this AI Board pipe for \(quote(project.id)).\(location)",
+            "Run \(command) from the intended checkout and keep the returned session as SESSION.",
+            "Reuse the command prefix through agent.",
+            "Use 'take SESSION --wait 60' for work, 'status SESSION' to check without taking,",
+            "and 'resume SESSION' after an interruption.",
+            "Report with 'report SESSION TASK.ATTEMPT progress|blocked|done --text BODY',",
+            "using the receipt from take or resume.",
+            "After reporting done or blocked, take the next task. Tell the operator when a wait returns idle."
+        ].joined(separator: " ")
     }
 
     nonisolated func coordinatorPrompt(_ project: String) -> String {
-        let command = shellCommand(["list", "--project", project])
-        return "Coordinate this project in AI Board. Run \(command). Use the same command prefix with pipe enqueue PIPE TITLE --text BODY to assign work and pipe reports PIPE --after CURSOR to read results. Report results and decisions to the operator."
+        let command = shellCommand(["agent", "bind", "--project", project])
+        return [
+            "Coordinate this project in AI Board. Run \(command) and keep the returned session as SESSION.",
+            "Reuse the command prefix through agent.",
+            "Use 'status SESSION' to see pipes and 'assign SESSION PIPE TITLE --request KEY --text BODY' to assign.",
+            "Keep one stable key per intended task and reuse it after a lost response.",
+            "Read results with 'reports SESSION PIPE --after CURSOR', starting at 0.",
+            "Add '--wait 60' to wait for a new report during this turn.",
+            "Report results and decisions to the operator."
+        ].joined(separator: " ")
     }
 
     private nonisolated func shellCommand(_ args: [String]) -> String {
-        let values = [python.path, cli?.path ?? "ai-board", "--db", db, "pipe"] + args
+        let values = [python.path, cli?.path ?? "ai-board", "--db", db] + args
         return values.map(quote).joined(separator: " ")
     }
 

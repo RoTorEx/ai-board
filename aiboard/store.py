@@ -93,20 +93,22 @@ def connect(path):
     return connect_database(path, DEFAULT_DB.parent, APPLICATION_ID, SCHEMA)
 
 
-def connect_database(path, private_directory, application_id, schema):
+def connect_database(path, private_directory, application_id, schema, *, initialize=True):
     path = Path(path).expanduser().absolute()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.parent == private_directory:
         path.parent.chmod(0o700)
-    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags | (os.O_CREAT if initialize else 0), 0o600)
     os.close(descriptor)
-    db = sqlite3.connect(path, timeout=5, isolation_level=None)
+    db = sqlite3.connect(f"{path.as_uri()}?mode=rw", uri=True, timeout=5, isolation_level=None)
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA foreign_keys=ON")
         with transaction(db):
-            _version(db, application_id)
+            if _version(db, application_id) == 0 and not initialize:
+                raise ValueError("the file has no initialized pipe board")
         path.chmod(0o600)
         # Simultaneous first connections can get SQLITE_BUSY immediately when switching journal mode.
         deadline = time.monotonic() + 5

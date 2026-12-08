@@ -34,8 +34,12 @@ SCHEMA = (
 )
 
 
-def connect(path):
-    return connect_database(path, DEFAULT_DB.parent, APPLICATION_ID, SCHEMA)
+class RunningTaskError(ValueError):
+    """A claim must wait for the pipe's running attempt to be resolved."""
+
+
+def connect(path, *, initialize=True):
+    return connect_database(path, DEFAULT_DB.parent, APPLICATION_ID, SCHEMA, initialize=initialize)
 
 
 def key(prefix):
@@ -98,9 +102,15 @@ def invite(db, pipe):
 
 def attach(db, worker):
     with transaction(db, write=True):
-        row = get_worker(db, worker, attached=False)
-        db.execute("UPDATE pipes SET attached_at=COALESCE(attached_at, ?) WHERE id=?", (utcstamp(), row["id"]))
+        row = attach_worker(db, worker)
     return {field: row[field] for field in ("id", "project", "name")}
+
+
+def attach_worker(db, worker):
+    """Mark the worker attached in the caller's write transaction."""
+    row = get_worker(db, worker, attached=False)
+    db.execute("UPDATE pipes SET attached_at=COALESCE(attached_at, ?) WHERE id=?", (utcstamp(), row["id"]))
+    return row
 
 
 def replace_worker(db, pipe):
@@ -119,11 +129,27 @@ def body_text(value):
     return value
 
 
-def enqueue(db, pipe, title, body):
+def enqueue(db, pipe, title, body, request=None):
+    title, body = clean(title, "task title"), body_text(body)
+    if request is not None:
+        request = clean(request, "assignment request")
     with transaction(db, write=True):
         get_pipe(db, pipe)
+        if request is not None:
+            db.execute("""CREATE TABLE IF NOT EXISTS pipe_assignment_requests (
+                pipe_id TEXT NOT NULL REFERENCES pipes(id), request TEXT NOT NULL,
+                task_id INTEGER NOT NULL REFERENCES pipe_tasks(id), PRIMARY KEY(pipe_id, request))""")
+            prior = db.execute("""SELECT t.id, t.title, t.body FROM pipe_assignment_requests r
+                                  JOIN pipe_tasks t ON t.id=r.task_id WHERE r.pipe_id=? AND r.request=?""",
+                               (pipe, request)).fetchone()
+            if prior is not None:
+                if (prior["title"], prior["body"]) != (title, body):
+                    raise ValueError("this assignment request already has different task text")
+                return dict(id=prior["id"], pipe_id=pipe)
         row = db.execute("INSERT INTO pipe_tasks(pipe_id,title,body,status,queued_at) VALUES (?,?,?,'queued',?)",
-                         (pipe, clean(title, "task title"), body_text(body), utcstamp()))
+                         (pipe, title, body, utcstamp()))
+        if request is not None:
+            db.execute("INSERT INTO pipe_assignment_requests VALUES (?,?,?)", (pipe, request, row.lastrowid))
     return dict(id=row.lastrowid, pipe_id=pipe)
 
 
@@ -143,7 +169,7 @@ def _claim(db, worker, wait_id=None, waiting_until=None):
         if pipe["waiting_until"] and pipe["waiting_until"] > utcstamp() and pipe["wait_id"] != wait_id:
             raise ValueError("this worker already has a waiting claim")
         if running_task(db, pipe["id"]):
-            raise ValueError("this pipe already has a running task; use current to resume it")
+            raise RunningTaskError("this pipe already has a running task; use current to resume it")
         row = db.execute("""SELECT * FROM pipe_tasks WHERE pipe_id=? AND status='queued'
                             ORDER BY queued_at, id LIMIT 1""", (pipe["id"],)).fetchone()
         if row:
@@ -221,13 +247,20 @@ def _reports(db, pipe, after=0, limit=-1):
         WHERE t.pipe_id=? AND r.id>? ORDER BY r.id LIMIT ?""", (pipe, after, limit))]
 
 
-def reports(db, pipe, after, limit):
+def reports(db, pipe, after, limit, wait=0):
     if after < 0 or not 1 <= limit <= 100:
         raise ValueError("use a non-negative report cursor and a limit of 1 to 100")
-    with transaction(db):
-        get_pipe(db, pipe)
-        entries = _reports(db, pipe, after, limit)
-    return dict(reports=entries, cursor=entries[-1]["id"] if entries else after)
+    if not 0 <= wait <= 300:
+        raise ValueError("wait must be between 0 and 300 seconds")
+    deadline = time.monotonic() + wait
+    while True:
+        with transaction(db):
+            get_pipe(db, pipe)
+            entries = _reports(db, pipe, after, limit)
+        remaining = deadline - time.monotonic()
+        if entries or remaining <= 0:
+            return dict(reports=entries, cursor=entries[-1]["id"] if entries else after)
+        time.sleep(min(0.2, remaining))
 
 
 def detail_version(db, pipe, worker):

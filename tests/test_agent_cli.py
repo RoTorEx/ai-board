@@ -1,0 +1,136 @@
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+
+CLI = Path(__file__).resolve().parents[1] / "ai-board"
+
+
+class AgentCLITests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.db = self.root / "pipes.db"
+        self.checkout = self.root / "project"
+        self.other = self.root / "other"
+        self.checkout.mkdir()
+        self.other.mkdir()
+        entries = [
+            dict(name="lab", scope=scope, path=str(path), available=True, jump_root=False)
+            for scope, path in (("personal", self.checkout), ("work", self.other))
+        ]
+        hop = self.root / "hop"
+        hop.write_text("#!/bin/sh\ncat <<'JSON'\n" + json.dumps(entries) + "\nJSON\n")
+        hop.chmod(0o700)
+        self.env = dict(os.environ, AI_BOARD_HOP=str(hop))
+        self.pipe = self.call("pipe", "create", "personal/lab", "Review")["id"]
+        self.worker = self.call("pipe", "invite", self.pipe)["worker"]
+        self.foreign_pipe = self.call("pipe", "create", "work/lab", "Review")["id"]
+
+    def call(self, *args, cwd=None, error=None):
+        result = subprocess.run([sys.executable, CLI, "--db", self.db, *map(str, args)],
+                                cwd=cwd or self.checkout, env=self.env, capture_output=True, text=True, timeout=10)
+        if error is not None:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+            return None
+        self.assertEqual(result.returncode, 0, (args, result.stderr))
+        return json.loads(result.stdout)
+
+    def test_scoped_binding_and_request_replay(self):
+        self.call("agent", "bind", "--project", "lab", error="ambiguous project")
+        session = self.call("agent", "bind", "--project", "personal/lab")["session"]
+        self.call("agent", "tasks", session, self.foreign_pipe, error="outside this agent binding")
+        request = ("agent", "assign", session, "Review", "Inspect input", "--request", "review-1")
+        first = self.call(*request, "--text", "Confirm the current candidate.")
+        self.assertEqual(first, self.call(*request, "--text", "Confirm the current candidate."))
+        self.call(*request, "--text", "Different text", error="already has different task text")
+        self.assertEqual([task["id"] for task in self.call("agent", "tasks", session, "Review")["tasks"]],
+                         [first["id"]])
+        self.assertEqual(self.call("agent", "task", session, first["id"])["body"], "Confirm the current candidate.")
+        foreign = self.call("pipe", "enqueue", self.foreign_pipe, "Outside", "--text", "Other project.")
+        self.call("agent", "task", session, foreign["id"], error="outside this agent binding")
+
+    def test_worker_checkout_status_and_stale_receipt(self):
+        self.call("agent", "bind", "--worker", self.worker, cwd=self.other, error="registered project checkout")
+        session = self.call("agent", "bind", "--worker", self.worker)["session"]
+        task = self.call("pipe", "enqueue", self.pipe, "Inspect result", "--text", "Return the evidence.")
+        self.assertEqual(self.call("agent", "status", session)["state"], "ready")
+        self.call("agent", "take", session, cwd=self.other, error="bound checkout")
+        first = self.call("agent", "take", session)
+        self.assertEqual(first["receipt"], f"{task['id']}.1")
+        self.assertEqual(self.call("agent", "status", session)["state"], "busy")
+        coordinator = self.call("agent", "bind", "--project", "personal/lab")["session"]
+        self.call("agent", "retry", coordinator, "Review", first["receipt"])
+        newer = self.call("agent", "take", session)
+        self.call("agent", "report", session, first["receipt"], "done", "--text", "Stale", error="no longer running")
+        self.call("agent", "take", session, error=f"agent resume {session}")
+        self.assertEqual(self.call("agent", "resume", session), newer)
+        wait = [sys.executable, CLI, "--db", self.db, "agent", "reports", coordinator, "Review", "--wait", "5"]
+        with subprocess.Popen(wait, cwd=self.checkout, env=self.env, stdout=subprocess.PIPE, text=True) as reader:
+            time.sleep(0.25)
+            self.assertIsNone(reader.poll())
+            self.call("agent", "report", session, newer["receipt"], "done", "--text", "Verified")
+            output, _ = reader.communicate(timeout=6)
+            self.assertEqual(reader.returncode, 0)
+        self.assertEqual([report["body"] for report in json.loads(output)["reports"]], ["Verified"])
+        self.assertEqual(self.call("agent", "status", session)["state"], "idle")
+
+    def test_binding_from_empty_database_does_not_initialize_it(self):
+        session = self.call("agent", "bind", "--project", "personal/lab")["session"]
+        self.db.rename(self.root / "original.db")
+        self.db.touch()
+        self.call("agent", "status", session, error="no initialized pipe board")
+        self.assertEqual(self.db.stat().st_size, 0)
+
+    def test_worker_binding_is_atomic(self):
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("""CREATE TRIGGER refuse_attach BEFORE UPDATE OF attached_at ON pipes
+                          BEGIN SELECT RAISE(ABORT, 'attachment failed'); END""")
+        self.call("agent", "bind", "--worker", self.worker, error="attachment failed")
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertIsNone(db.execute("SELECT attached_at FROM pipes WHERE id=?", (self.pipe,)).fetchone()[0])
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='agent_bindings'").fetchone())
+
+    def test_worker_scope_with_nested_git_repos_and_replaced_checkout(self):
+        subprocess.run(["git", "init", "--quiet", self.root], check=True)
+        nested = self.checkout / "nested"
+        subprocess.run(["git", "init", "--quiet", nested], check=True)
+        self.call("agent", "bind", "--worker", self.worker, cwd=self.other, error="registered project checkout")
+        self.call("agent", "bind", "--worker", self.worker, cwd=nested, error="registered project checkout")
+        session = self.call("agent", "bind", "--worker", self.worker)["session"]
+        self.call("agent", "take", session, cwd=nested, error="bound checkout")
+        child = self.checkout / "src"
+        child.mkdir()
+        self.assertEqual(self.call("agent", "take", session, cwd=child)["state"], "idle")
+        self.checkout.rename(self.root / "previous")
+        self.checkout.mkdir()
+        self.call("agent", "take", session, error="bound checkout")
+
+    def test_worker_can_bind_the_same_project_directory_in_a_linked_worktree(self):
+        subprocess.run(["git", "init", "--quiet", self.checkout], check=True)
+        project = self.checkout / "packages" / "lab"
+        project.mkdir(parents=True)
+        marker = project / "tracked.txt"
+        marker.write_text("test data", encoding="utf-8")
+        git = ["git", "-C", str(self.checkout)]
+        subprocess.run([*git, "add", marker], check=True)
+        subprocess.run([*git, "-c", "user.name=Unit Test", "-c", "user.email=test@example.com",
+                        "commit", "--quiet", "-m", "Seed fixture"], check=True)
+        worktree = self.root / "linked"
+        subprocess.run([*git, "worktree", "add", "--quiet", "--detach", worktree], check=True)
+        hop = self.root / "hop"
+        hop.write_text(hop.read_text(encoding="utf-8").replace(str(self.checkout), str(project)), encoding="utf-8")
+        self.call("agent", "bind", "--worker", self.worker, cwd=worktree, error="registered project checkout")
+        linked_project = worktree / "packages" / "lab"
+        session = self.call("agent", "bind", "--worker", self.worker, cwd=linked_project)["session"]
+        self.call("agent", "take", session, cwd=project, error="bound checkout")
+        self.assertEqual(self.call("agent", "take", session, cwd=linked_project)["state"], "idle")

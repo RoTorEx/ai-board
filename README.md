@@ -106,11 +106,46 @@ Use `make desktop` to build a standalone test bundle in `.build` without install
 
 Choose a Hop project, add a named pipe for a worker, and drag **Attach Worker** into an agent's input or click it to copy the prompt. Submit the prompt in the intended session. Use **Copy Orchestrator Prompt** in the project toolbar to give another session the commands for assigning tasks and reading reports. New tasks can also be sent from the window. **Tasks** and **Reports** refresh while the window is open.
 
-**Waiting for work** means a CLI process has registered a bounded wait. A queued task with **Needs a nudge** can be collected when the session next runs the claim command. **Task claimed** describes the recorded claim. If a worker exits after claiming, the same binding can recover the task with `pipe current`. After checking the prior attempt, use `pipe retry PIPE TASK ATTEMPT` to requeue it. A delayed report or retry for an older attempt cannot change the new one.
+**Waiting for work** means a CLI process has registered a bounded wait. A queued task with **Needs a nudge** can be collected the next time the agent checks its track. **Task claimed** describes the recorded claim. A worker can explicitly recover its running task after a restart. After checking the effects of the prior attempt, an orchestrator can requeue it. A delayed report or retry for an older attempt cannot change the new one.
 
 Pipes use `~/.local/state/ai-board/pipes.db`. Use `AI_BOARD_PIPE_DB` or `--db` to choose another file. For a test window, run `open -na ".build/AI Board.app" --args --db /absolute/path/to/test-pipes.db`. Every session in the pilot needs write access to that database and its SQLite sidecars.
 
-The CLI under `Contents/Resources/ai-board.pyz` is the same command built for the window. With a matching CLI, these commands exercise the handoff without the window. Replace `PIPE` and `WORKER` with the returned IDs, and use the actual task ID and attempt from `claim`.
+## Agent CLI
+
+The current source includes `ai-board agent`. An agent can use it without the window. Install a development CLI with `make install-local PREFIX="$HOME/.toolbelt/ai-board"`, or use the `Contents/Resources/ai-board.pyz` in a desktop build that includes it. Check with `ai-board agent --help`.
+
+The window's **Attach Worker** prompt carries its exact CLI, database, Hop project and worker invitation. Drag it into the agent's input, or click to copy and paste it. Submit it once from the agent's intended project checkout. The agent keeps the returned `session` for later turns. To reconnect after a restart, use the same session or connect the same invitation again from the intended checkout.
+
+```sh
+ai-board agent bind --worker W-...
+ai-board agent status A-...
+ai-board agent take A-... --wait 60
+ai-board agent report A-... 42.1 progress --text 'Verified the candidate build.'
+ai-board agent report A-... 42.1 done --file evidence.md
+```
+
+Replace `A-...` with the returned session and `42.1` with the actual receipt from `take` or `resume`. `status` checks without taking work. `take` defaults to an immediate check, or waits up to 300 seconds when requested. A wait can receive the next task during an active turn. After an idle result, ask the agent to check its track again to start another turn. Use `resume` to recover an in-flight attempt explicitly. `progress` keeps an attempt running. `blocked` and `done` finish it.
+
+An orchestrator can use **Copy Orchestrator Prompt** or bind by Hop project key. Use the same key on a repeated request for the same intended assignment. Use a fresh key for a new assignment, including one with identical text.
+
+```sh
+ai-board agent projects
+ai-board agent bind --project personal/example
+ai-board agent status A-...
+ai-board agent assign A-... "Build verification" "Check the candidate" --request build-42 --file brief.md
+ai-board agent tasks A-... "Build verification"
+ai-board agent task A-... 42
+ai-board agent reports A-... "Build verification" --after 0
+ai-board agent retry A-... "Build verification" 42.1
+```
+
+Use the returned report cursor to read new reports. Add `--wait 60` to wait for the next report during an active turn. The task cursor pages newly created IDs. Re-read a task by ID to see its current state or full brief. A worker can leave the pipe argument out for its own tasks and reports. Retry only after checking the interrupted attempt's effects. New assignments and retries use SQLite transactions.
+
+Bindings live in the selected database and retain its file identity. A worker binding also holds its pipe, invitation and checkout identity. Ordinary subdirectories are supported. A linked Git worktree must contain the same project-relative directory. Rebind after moving to another checkout or restoring the board to a different file. A worker invitation identifies a shared worker within the local account. Connect each pipe to the session that should act on it. Use `pipe replace-worker PIPE` to retire the previous invitation after resolving running work.
+
+### Direct pipe commands
+
+The published 0.1.0 app and scripts using the original pipe protocol can still use these commands. Replace `PIPE` and `WORKER` with the returned IDs and use the actual task ID and attempt from `claim`.
 
 ```sh
 ai-board pipe projects
@@ -126,3 +161,5 @@ ai-board pipe reports PIPE --after 0
 The report cursor can be passed back with `--after` to read only new reports. `progress` appends evidence while the attempt stays open. `blocked` and `done` finish the attempt. A worker reference is scoped to one pipe in a same-user store. Use `pipe replace-worker PIPE` to retire the previous reference after resolving any running task.
 
 [Pilot decision and measurements](docs/pipes-pilot.md)
+
+[Agent workflow study and model matrix](docs/agent-workflow-benchmark.md)

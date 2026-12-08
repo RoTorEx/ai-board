@@ -1,0 +1,269 @@
+"""Short-lived CLI calls with a persistent project or worker binding."""
+
+import json
+import os
+import re
+import uuid
+import subprocess
+from contextlib import closing
+from pathlib import Path
+
+from . import pipes
+from .pipe_cli import claim_with_signals, input_options, read_body
+from .store import transaction
+
+
+def add_parser(commands):
+    root = commands.add_parser("agent", help="bind a session and work through compact JSON commands")
+    actions = root.add_subparsers(dest="agent_action", required=True)
+    actions.add_parser("projects", help="resolve Hop project names and paths")
+    bind = actions.add_parser("bind", help="bind one worker or a project orchestrator")
+    role = bind.add_mutually_exclusive_group(required=True)
+    role.add_argument("--worker", help="worker invitation from the intended pipe")
+    role.add_argument("--project", help="Hop project key or unambiguous name")
+    bind.add_argument("--checkout", type=Path, help="worker checkout, defaults to the current directory")
+    actions.add_parser("status", help="check for work without taking a task").add_argument("session")
+    take = actions.add_parser("take", help="claim one task and return its receipt")
+    take.add_argument("session")
+    take.add_argument("--wait", type=float, default=0, metavar="SECONDS")
+    actions.add_parser("resume", help="explicitly recover the running task").add_argument("session")
+    report = actions.add_parser("report", help="report progress, a blocker or completion for a receipt")
+    report.add_argument("session")
+    report.add_argument("receipt", metavar="TASK.ATTEMPT")
+    report.add_argument("kind", choices=pipes.REPORT_KINDS)
+    input_options(report)
+    tasks = actions.add_parser("tasks", help="list a page of task summaries for one pipe")
+    tasks.add_argument("session")
+    tasks.add_argument("pipe", nargs="?", help="pipe ID or name, required for orchestrators")
+    tasks.add_argument("--after", type=int, default=0, metavar="CURSOR")
+    tasks.add_argument("--limit", type=int, default=25)
+    task = actions.add_parser("task", help="read one task and its full brief in the bound scope")
+    task.add_argument("session")
+    task.add_argument("id", type=int, metavar="TASK")
+    assign = actions.add_parser("assign", help="queue one task, replay-safe with --request")
+    assign.add_argument("session")
+    assign.add_argument("pipe", help="pipe ID or name in the bound project")
+    assign.add_argument("title")
+    assign.add_argument("--request", help="stable request key to reuse if the response is lost")
+    input_options(assign)
+    retry = actions.add_parser("retry", help="put a blocked or interrupted attempt back in its pipe")
+    retry.add_argument("session")
+    retry.add_argument("pipe", help="pipe ID or name in the bound project")
+    retry.add_argument("receipt", metavar="TASK.ATTEMPT")
+    reports = actions.add_parser("reports", help="read a page of reports from one pipe")
+    reports.add_argument("session")
+    reports.add_argument("pipe", nargs="?", help="pipe ID or name, required for orchestrators")
+    reports.add_argument("--after", type=int, default=0, metavar="CURSOR")
+    reports.add_argument("--limit", type=int, default=25)
+    reports.add_argument("--wait", type=float, default=0, metavar="SECONDS",
+                         help="wait for a new report for up to 300 seconds")
+
+
+def check_page(after, limit):
+    if after < 0 or not 1 <= limit <= 100:
+        raise ValueError("use a non-negative cursor and a limit of 1 to 100")
+
+
+def catalog(db):
+    entries = pipes.projects(db, os.environ.get("AI_BOARD_HOP") or pipes.DEFAULT_HOP)
+    return entries["projects"], entries["hop_error"]
+
+
+def project_for(db, selector):
+    entries, error = catalog(db)
+    exact = [entry for entry in entries if entry["id"] == selector]
+    matches = exact or [entry for entry in entries if entry["name"].casefold() == selector.casefold()]
+    if len(matches) > 1:
+        raise ValueError("ambiguous project name; use the Hop scope/name key")
+    if not matches:
+        raise ValueError(error or "the selected project is unavailable in Hop")
+    return matches[0]
+
+
+def git_path(directory, option):
+    result = subprocess.run(["git", "-C", directory, "rev-parse", "--path-format=absolute", option],
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5,
+                            env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")})
+    return Path(result.stdout.strip()).resolve() if result.returncode == 0 else None
+
+
+def checked_checkout(registered, selected):
+    registered, selected = Path(registered).resolve(strict=True), selected.expanduser().resolve(strict=True)
+    if not registered.is_dir() or not selected.is_dir():
+        raise ValueError("the worker checkout must be a directory")
+    registered_git = git_path(registered, "--show-toplevel")
+    selected_git = git_path(selected, "--show-toplevel")
+    if registered_git == selected_git and selected.is_relative_to(registered):
+        return registered, selected_git
+    if registered_git is not None and selected_git is not None and registered_git != selected_git:
+        candidate = selected_git / registered.relative_to(registered_git)
+        common = git_path(registered, "--git-common-dir")
+        if selected.is_relative_to(candidate) and common and common == git_path(selected, "--git-common-dir"):
+            return candidate, selected_git
+    raise ValueError(f"select the registered project checkout at {registered} or one of its worktrees")
+
+
+def file_identity(path):
+    metadata = path.stat()
+    return [metadata.st_dev, metadata.st_ino]
+
+
+def bind(db, database, args):
+    if args.worker:
+        pipe = pipes.get_worker(db, args.worker, attached=False)
+        project = project_for(db, pipe["project"])
+        if not project["available"]:
+            raise ValueError("the worker project checkout is unavailable in Hop")
+        checkout, git_root = checked_checkout(project["path"], args.checkout or Path.cwd())
+        scope = dict(project=project["id"], worker=args.worker, pipe=pipe["id"], checkout=str(checkout),
+                     checkout_id=file_identity(checkout), git_root=str(git_root) if git_root else None)
+    else:
+        if args.checkout is not None:
+            raise ValueError("--checkout is for worker bindings")
+        project = project_for(db, args.project)
+        scope = dict(project=project["id"])
+    handle = f"A-{uuid.uuid4().hex[:16]}"
+    with transaction(db, write=True):
+        db.execute("CREATE TABLE IF NOT EXISTS agent_bindings (session TEXT PRIMARY KEY NOT NULL, scope TEXT NOT NULL)")
+        db.execute("INSERT INTO agent_bindings VALUES (?,?)", (handle, json.dumps(dict(
+            database=file_identity(database), **scope))))
+        if args.worker:
+            pipes.attach_worker(db, args.worker)
+    result = dict(session=handle, project=project["id"])
+    if args.worker:
+        result.update(pipe=pipe["name"], checkout=scope["checkout"])
+    return result
+
+
+def read_binding(db, database, handle):
+    if not re.fullmatch(r"A-[a-f0-9]{16}", handle):
+        raise ValueError("invalid agent session handle")
+    row = None
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='agent_bindings' AND type='table'").fetchone():
+        row = db.execute("SELECT scope FROM agent_bindings WHERE session=?", (handle,)).fetchone()
+    if row is None:
+        raise ValueError("no binding for this session in this database")
+    scope = json.loads(row["scope"])
+    if scope["database"] != file_identity(database):
+        raise ValueError("this agent session belongs to a different database")
+    return scope
+
+
+def resolve_pipe(db, scope, selector):
+    worker_pipe = scope.get("pipe")
+    if worker_pipe is not None and selector is None:
+        return worker_pipe
+    if selector is None:
+        raise ValueError("choose a pipe in the bound project")
+    row = db.execute("SELECT id FROM pipes WHERE project=? AND (id=? OR name=?) ORDER BY id=? DESC LIMIT 1",
+                     (scope["project"], selector, selector, selector)).fetchone()
+    if row is None or worker_pipe is not None and row["id"] != worker_pipe:
+        raise ValueError("that pipe is outside this agent binding")
+    return row["id"]
+
+
+def worker_arguments(scope):
+    worker = scope.get("worker")
+    if worker is None:
+        raise ValueError("this command requires a worker binding")
+    checkout = Path(scope["checkout"])
+    current = Path.cwd().resolve()
+    if (not checkout.is_dir() or not current.is_relative_to(checkout)
+            or file_identity(checkout) != scope["checkout_id"]):
+        raise ValueError(f"run this worker command from the bound checkout at {checkout}")
+    git_root = git_path(current, "--show-toplevel")
+    if (str(git_root) if git_root else None) != scope["git_root"]:
+        raise ValueError(f"run this worker command from the bound checkout at {checkout}")
+    return worker
+
+
+def received_task(task):
+    if task is None:
+        return dict(state="idle")
+    return dict(receipt=f"{task['id']}.{task['attempt']}", title=task["title"], body=task["body"])
+
+
+def status(db, scope):
+    rows = pipes.overview(db, scope["project"], None)["pipes"]
+    if "worker" not in scope:
+        return [dict(id=row["id"], name=row["name"], queued=row["queued"], running=row["running"],
+                     blocked=row["blocked"], waiting=row["waiting"], attached=bool(row["attached_at"])) for row in rows]
+    row = next(row for row in rows if row["id"] == scope["pipe"])
+    state = "busy" if row["running"] else "ready" if row["queued"] else "idle"
+    return dict(state=state, queued=row["queued"], blocked=row["blocked"], waiting=row["waiting"])
+
+
+def task_page(db, pipe, args):
+    check_page(args.after, args.limit)
+    tasks = [dict(row) for row in db.execute("""
+        SELECT id, title, status, attempt FROM pipe_tasks WHERE pipe_id=? AND id>? ORDER BY id LIMIT ?""",
+        (pipe, args.after, args.limit))]
+    return dict(tasks=tasks, cursor=tasks[-1]["id"] if tasks else args.after)
+
+
+def task_detail(db, scope, task):
+    row = db.execute("""
+        SELECT t.id, p.name AS pipe, t.title, t.body, t.status, t.attempt
+        FROM pipe_tasks t JOIN pipes p ON p.id=t.pipe_id
+        WHERE t.id=? AND p.project=? AND (? IS NULL OR p.id=?)""",
+        (task, scope["project"], scope.get("pipe"), scope.get("pipe"))).fetchone()
+    if row is None:
+        raise ValueError("that task is outside this agent binding")
+    return dict(row)
+
+
+def receipt_parts(value):
+    match = re.fullmatch(r"([1-9][0-9]*)\.([1-9][0-9]*)", value)
+    if not match:
+        raise ValueError("use a TASK.ATTEMPT receipt")
+    return int(match[1]), int(match[2])
+
+
+def perform(db, database, args, scope):
+    action = args.agent_action
+    if action == "projects":
+        projects, error = catalog(db)
+        return dict(projects=projects, hop_error=error)
+    if action == "bind":
+        return bind(db, database, args)
+    if "worker" in scope:
+        pipe = pipes.get_worker(db, scope["worker"])
+        if (pipe["id"], pipe["project"]) != (scope["pipe"], scope["project"]):
+            raise ValueError("the worker assignment changed; bind the current worker")
+    if action == "status":
+        return status(db, scope)
+    if action in ("take", "resume", "report"):
+        worker = worker_arguments(scope)
+        if action == "take":
+            try:
+                return received_task(claim_with_signals(db, worker, args.wait))
+            except pipes.RunningTaskError:
+                raise ValueError(f"this pipe already has a running task; use agent resume {args.session}") from None
+        if action == "resume":
+            return received_task(pipes.current(db, worker))
+        task, attempt = receipt_parts(args.receipt)
+        return pipes.report(db, worker, task, attempt, args.kind, read_body(args))
+    with transaction(db):
+        if action == "task":
+            return task_detail(db, scope, args.id)
+        pipe = resolve_pipe(db, scope, args.pipe)
+        if action == "tasks":
+            return task_page(db, pipe, args)
+    if action == "reports":
+        return pipes.reports(db, pipe, args.after, args.limit, args.wait)
+    if "worker" in scope:
+        raise ValueError(f"{action} requires a project orchestrator binding")
+    if action == "retry":
+        return pipes.retry(db, pipe, *receipt_parts(args.receipt))
+    return pipes.enqueue(db, pipe, args.title, read_body(args), request=args.request)
+
+
+def run(args):
+    database = Path(args.db).expanduser().absolute()
+    if not database.is_file():
+        raise ValueError("open the intended board or create a pipe there first")
+    handle = getattr(args, "session", None)
+    with closing(pipes.connect(database, initialize=False)) as db:
+        scope = read_binding(db, database, handle) if handle is not None else None
+        result = perform(db, database, args, scope)
+    return json.dumps(result, ensure_ascii=False, separators=(",", ":"))

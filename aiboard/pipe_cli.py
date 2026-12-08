@@ -78,6 +78,16 @@ def terminate_claim(signum, _frame):
     raise SystemExit(128 + signum)
 
 
+def claim_with_signals(db, worker, wait):
+    previous = signal.signal(signal.SIGTERM, terminate_claim)
+    try:
+        return pipes.claim(db, worker, wait)
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def run(db, args):
     action = args.pipe_action
     if action == "attach":
@@ -95,13 +105,7 @@ def run(db, args):
     elif action == "enqueue":
         result = pipes.enqueue(db, args.pipe, args.title, read_body(args))
     elif action == "claim":
-        previous = signal.signal(signal.SIGTERM, terminate_claim)
-        try:
-            result = pipes.claim(db, args.worker, args.wait)
-        except KeyboardInterrupt:
-            raise SystemExit(130) from None
-        finally:
-            signal.signal(signal.SIGTERM, previous)
+        result = claim_with_signals(db, args.worker, args.wait)
     elif action == "current":
         result = pipes.current(db, args.worker)
     elif action == "report":
