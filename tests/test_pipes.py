@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 from aiboard import pipes
-from aiboard.store import connect_database
+from aiboard.store import connect_database, utcstamp
 
 
 CLI = Path(__file__).resolve().parents[1] / "ai-board"
@@ -79,20 +79,38 @@ class PipeTests(unittest.TestCase):
         self.assertFalse(self.pipe("list", "--project", "personal/fixture")["pipes"][0]["waiting"])
 
     def test_draft_upgrade_preserves_the_queue_and_waits_for_release(self):
-        old_schema = list(pipes.SCHEMA)
-        old_schema[1] = old_schema[1].replace("'draft',", "")
+        old_schema = (
+            pipes.SCHEMA[0],
+            """CREATE TABLE pipe_tasks (id INTEGER PRIMARY KEY, pipe_id TEXT NOT NULL REFERENCES pipes(id),
+               title TEXT NOT NULL, body TEXT NOT NULL,
+               status TEXT NOT NULL CHECK(status IN ('queued','running','blocked','done')),
+               attempt INTEGER NOT NULL DEFAULT 0, queued_at TEXT NOT NULL, claimed_at TEXT)""",
+            "CREATE UNIQUE INDEX one_running_task ON pipe_tasks(pipe_id) WHERE status = 'running'",
+            next(statement for statement in pipes.SCHEMA if statement.startswith("CREATE TABLE pipe_reports")),
+        )
         connect_database(self.path, self.root, pipes.APPLICATION_ID, old_schema).close()
         pipe, worker = self.worker()
-        completed = self.pipe("enqueue", pipe, "Prior task", "--text", "Produce evidence.")["id"]
-        self.pipe("claim", worker)
-        self.pipe("report", worker, completed, 1, "done", "--text", "Existing report")
-        with closing(pipes.connect(self.path)) as db:
-            ready = pipes.enqueue(db, pipe, "Existing assignment", "Existing brief", request="existing")
+        with closing(pipes.connect(self.path)) as db, db:
+            now = utcstamp()
+            completed = db.execute("""INSERT INTO pipe_tasks(pipe_id,title,body,status,attempt,queued_at)
+                                       VALUES (?,?,?,'done',1,?)""", (pipe, "Prior task", "Produce evidence.", now))
+            db.execute("INSERT INTO pipe_reports(task_id,attempt,kind,body,at) VALUES (?,1,'done',?,?)",
+                       (completed.lastrowid, "Existing report", now))
+            row = db.execute("""INSERT INTO pipe_tasks(pipe_id,title,body,status,queued_at)
+                                VALUES (?,?,?,'queued',?)""", (pipe, "Existing assignment", "Existing brief", now))
+            ready = dict(id=row.lastrowid, pipe_id=pipe)
+            db.execute("""CREATE TABLE pipe_assignment_requests (
+                          pipe_id TEXT NOT NULL REFERENCES pipes(id), request TEXT NOT NULL,
+                          task_id INTEGER NOT NULL REFERENCES pipe_tasks(id), PRIMARY KEY(pipe_id, request))""")
+            db.execute("INSERT INTO pipe_assignment_requests VALUES (?,?,?)", (pipe, "existing", ready["id"]))
         before = self.pipe("list", "--selected", pipe)["detail"]
 
         draft = self.pipe("enqueue", pipe, "A work in progress", "--draft", "--text", "")["id"]
         after = self.pipe("list", "--selected", pipe)
-        self.assertEqual(after["detail"]["tasks"][1:], before["tasks"])
+        self.assertEqual(len(after["detail"]["tasks"]), len(before["tasks"]) + 1)
+        for upgraded, original in zip(after["detail"]["tasks"][1:], before["tasks"]):
+            self.assertEqual({key: upgraded[key] for key in original}, original)
+            self.assertIsNone(upgraded["created_at"])
         self.assertEqual(after["detail"]["reports"], before["reports"])
         self.assertEqual((after["pipes"][0]["drafts"], after["pipes"][0]["queued"]), (1, 1))
         with closing(pipes.connect(self.path)) as db:

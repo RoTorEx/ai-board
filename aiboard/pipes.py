@@ -17,23 +17,53 @@ DEFAULT_DB = Path.home() / ".local/state/ai-board/pipes.db"
 DEFAULT_HOP = Path.home() / ".toolbelt/hop/bin/hop"
 APPLICATION_ID = 0x41495045  # AIPE
 REPORT_KINDS = ("progress", "blocked", "done")
+STATUS_NAMES = {
+    "draft": "draft", "to-do": "queued", "in-progress": "running",
+    "waiting-for-review": "waiting_review", "review": "review", "done": "done", "blocked": "blocked",
+}
 TASK_SCHEMA = """CREATE TABLE {table} (
     id INTEGER PRIMARY KEY, pipe_id TEXT NOT NULL REFERENCES pipes(id),
     title TEXT NOT NULL, body TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('draft','queued','running','blocked','done')),
-    attempt INTEGER NOT NULL DEFAULT 0, queued_at TEXT NOT NULL, claimed_at TEXT)"""
+    status TEXT NOT NULL CHECK(status IN ('draft','queued','running','waiting_review','review','blocked','done')),
+    attempt INTEGER NOT NULL DEFAULT 0, queued_at TEXT NOT NULL, claimed_at TEXT,
+    created_at TEXT, created_by TEXT, member_id TEXT REFERENCES pipe_members(id))"""
+MEMBER_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS pipe_members (
+        id TEXT PRIMARY KEY NOT NULL, pipe_id TEXT NOT NULL REFERENCES pipes(id),
+        vendor TEXT NOT NULL COLLATE NOCASE, session_name TEXT NOT NULL, session_id TEXT NOT NULL,
+        attached_at TEXT NOT NULL, detached_at TEXT, wait_id TEXT, waiting_until TEXT)""",
+    """CREATE UNIQUE INDEX IF NOT EXISTS active_pipe_session
+       ON pipe_members(pipe_id, vendor, session_id) WHERE detached_at IS NULL""",
+    """CREATE TRIGGER IF NOT EXISTS named_pipe_requires_member
+       BEFORE UPDATE OF attached_at ON pipes
+       WHEN NEW.attached_at IS NOT NULL AND EXISTS (SELECT 1 FROM pipe_members WHERE pipe_id=NEW.id)
+       BEGIN SELECT RAISE(ABORT, 'this pipe uses named agent sessions'); END""",
+)
+TASK_OBJECTS = (
+    "CREATE INDEX pipe_tasks_inbox ON pipe_tasks(pipe_id, status, queued_at, id)",
+    """CREATE UNIQUE INDEX one_legacy_running_task ON pipe_tasks(pipe_id)
+       WHERE status='running' AND member_id IS NULL""",
+    """CREATE UNIQUE INDEX one_member_running_task ON pipe_tasks(member_id)
+       WHERE status='running' AND member_id IS NOT NULL""",
+    """CREATE TRIGGER record_task_creation AFTER INSERT ON pipe_tasks
+       WHEN NEW.created_at IS NULL
+       BEGIN UPDATE pipe_tasks SET created_at=NEW.queued_at WHERE id=NEW.id; END""",
+    """CREATE TRIGGER clear_ready_task_member AFTER UPDATE OF status ON pipe_tasks
+       WHEN NEW.status IN ('draft','queued') AND NEW.member_id IS NOT NULL
+       BEGIN UPDATE pipe_tasks SET member_id=NULL WHERE id=NEW.id; END""",
+)
 SCHEMA = (
     """CREATE TABLE pipes (
         id TEXT PRIMARY KEY NOT NULL, project TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE,
         worker TEXT NOT NULL UNIQUE, attached_at TEXT, wait_id TEXT, waiting_until TEXT,
         UNIQUE(project, name))""",
     TASK_SCHEMA.format(table="pipe_tasks"),
-    "CREATE INDEX pipe_tasks_inbox ON pipe_tasks(pipe_id, status, queued_at, id)",
-    "CREATE UNIQUE INDEX one_running_task ON pipe_tasks(pipe_id) WHERE status = 'running'",
+    *TASK_OBJECTS,
     """CREATE TABLE pipe_reports (
         id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES pipe_tasks(id),
         attempt INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('progress','blocked','done')),
         body TEXT NOT NULL, at TEXT NOT NULL, UNIQUE(task_id, attempt, kind, body))""",
+    *MEMBER_SCHEMA,
 )
 
 
@@ -91,7 +121,14 @@ def get_pipe(db, pipe):
 
 
 def get_worker(db, worker, *, attached=True):
-    row = db.execute("SELECT * FROM pipes WHERE worker=?", (worker,)).fetchone()
+    if worker.startswith("M-") and supports_members(db):
+        row = db.execute("""
+            SELECT p.id, p.project, p.name, m.id AS worker, m.id AS member_id,
+                   m.attached_at, m.wait_id, m.waiting_until
+            FROM pipe_members m JOIN pipes p ON p.id=m.pipe_id WHERE m.id=? AND m.detached_at IS NULL
+            """, (worker,)).fetchone()
+    else:
+        row = db.execute("SELECT *, NULL AS member_id FROM pipes WHERE worker=?", (worker,)).fetchone()
     if row is None:
         raise ValueError("unknown worker reference")
     if attached and row["attached_at"] is None:
@@ -112,8 +149,46 @@ def attach(db, worker):
 def attach_worker(db, worker):
     """Mark the worker attached in the caller's write transaction."""
     row = get_worker(db, worker, attached=False)
+    if row["member_id"] is not None:
+        raise ValueError("use the pipe invitation to attach a worker")
     db.execute("UPDATE pipes SET attached_at=COALESCE(attached_at, ?) WHERE id=?", (utcstamp(), row["id"]))
     return row
+
+
+def session_label(vendor, name, session_id):
+    return f"{vendor} ({name}) | {session_id}"
+
+
+def attach_member(db, invitation, vendor, name, session_id):
+    pipe = get_worker(db, invitation, attached=False)
+    if pipe["member_id"] is not None:
+        raise ValueError("use the pipe invitation to attach a worker")
+    prior = db.execute("""SELECT id FROM pipe_members
+                          WHERE pipe_id=? AND vendor=? AND session_id=? AND detached_at IS NULL""",
+                       (pipe["id"], vendor, session_id)).fetchone()
+    if prior:
+        db.execute("UPDATE pipe_members SET session_name=? WHERE id=?", (name, prior["id"]))
+        return prior["id"]
+    if pipe["attached_at"] is not None:
+        if running_task(db, pipe["id"]):
+            raise ValueError("resolve the classic worker's current task before adding named sessions")
+        db.execute("UPDATE pipes SET attached_at=NULL, wait_id=NULL, waiting_until=NULL WHERE id=?", (pipe["id"],))
+    member = key("M")
+    db.execute("""INSERT INTO pipe_members(id,pipe_id,vendor,session_name,session_id,attached_at)
+                  VALUES (?,?,?,?,?,?)""", (member, pipe["id"], vendor, name, session_id, utcstamp()))
+    return member
+
+
+def detach_member(db, pipe, member):
+    with transaction(db, write=True):
+        row = get_worker(db, member)
+        if row["id"] != pipe or row["member_id"] is None:
+            raise ValueError("unknown agent in this pipe")
+        if running_task(db, pipe, member):
+            raise ValueError("resolve the agent's in-progress task before detaching")
+        db.execute("""UPDATE pipe_members SET detached_at=?, wait_id=NULL, waiting_until=NULL WHERE id=?""",
+                   (utcstamp(), member))
+    return dict(id=member, detached=True)
 
 
 def replace_worker(db, pipe):
@@ -132,46 +207,56 @@ def body_text(value, *, allow_empty=False):
     return value
 
 
-def supports_drafts(db):
+def supports_members(db):
     definition = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='pipe_tasks'").fetchone()
-    return "'draft'" in definition["sql"]
+    return all(feature in definition["sql"] for feature in ("'draft'", "created_at", "member_id", "'waiting_review'"))
 
 
 @contextmanager
-def task_write(db, *, draft):
-    if not draft or supports_drafts(db):
+def task_write(db):
+    if supports_members(db):
         with transaction(db, write=True):
             yield
         return
 
-    # Older boards constrain the status values. Keep their table name, IDs and
-    # foreign keys so that released clients still see the same ready queue.
+    # Keep the existing IDs and references when adding task states and session
+    # metadata. Classic workers remain usable on pipes with a single worker.
     db.execute("PRAGMA foreign_keys=OFF")
     try:
         with transaction(db, write=True):
-            if not supports_drafts(db):
-                objects = db.execute("""SELECT sql FROM sqlite_master WHERE tbl_name='pipe_tasks'
+            if not supports_members(db):
+                objects = db.execute("""SELECT name, sql FROM sqlite_master WHERE tbl_name='pipe_tasks'
                                         AND type IN ('index','trigger') AND sql IS NOT NULL
                                         ORDER BY type, name""").fetchall()
-                db.execute(TASK_SCHEMA.format(table="pipe_tasks_with_drafts"))
-                db.execute("""INSERT INTO pipe_tasks_with_drafts
-                              SELECT id, pipe_id, title, body, status, attempt, queued_at, claimed_at FROM pipe_tasks""")
+                for statement in MEMBER_SCHEMA:
+                    db.execute(statement)
+                columns = "id, pipe_id, title, body, status, attempt, queued_at, claimed_at"
+                existing = {row["name"] for row in db.execute("PRAGMA table_info(pipe_tasks)")}
+                for name in ("created_at", "created_by", "member_id"):
+                    if name in existing:
+                        columns += f", {name}"
+                db.execute(TASK_SCHEMA.format(table="pipe_tasks_next"))
+                db.execute(f"INSERT INTO pipe_tasks_next ({columns}) SELECT {columns} FROM pipe_tasks")
                 db.execute("DROP TABLE pipe_tasks")
-                db.execute("ALTER TABLE pipe_tasks_with_drafts RENAME TO pipe_tasks")
+                db.execute("ALTER TABLE pipe_tasks_next RENAME TO pipe_tasks")
+                for statement in TASK_OBJECTS:
+                    db.execute(statement)
                 for entry in objects:
-                    db.execute(entry["sql"])
+                    if entry["name"] not in ("pipe_tasks_inbox", "one_running_task", "one_legacy_running_task",
+                                             "one_member_running_task", "record_task_creation", "clear_ready_task_member"):
+                        db.execute(entry["sql"])
             yield
             if db.execute("PRAGMA foreign_key_check").fetchone():
-                raise sqlite3.IntegrityError("draft upgrade could not preserve the task references")
+                raise sqlite3.IntegrityError("task upgrade could not preserve the task references")
     finally:
         db.execute("PRAGMA foreign_keys=ON")
 
 
-def enqueue(db, pipe, title, body, request=None, *, draft=False):
+def enqueue(db, pipe, title, body, request=None, *, draft=False, author="User"):
     title, body = clean(title, "task title"), body_text(body, allow_empty=draft)
     if request is not None:
         request = clean(request, "assignment request")
-    with task_write(db, draft=draft):
+    with task_write(db):
         get_pipe(db, pipe)
         if request is not None:
             db.execute("""CREATE TABLE IF NOT EXISTS pipe_assignment_requests (
@@ -184,8 +269,10 @@ def enqueue(db, pipe, title, body, request=None, *, draft=False):
                 if (prior["title"], prior["body"]) != (title, body):
                     raise ValueError("this assignment request already has different task text")
                 return dict(id=prior["id"], pipe_id=pipe)
-        row = db.execute("INSERT INTO pipe_tasks(pipe_id,title,body,status,queued_at) VALUES (?,?,?,?,?)",
-                         (pipe, title, body, "draft" if draft else "queued", utcstamp()))
+        now = utcstamp()
+        row = db.execute("""INSERT INTO pipe_tasks(pipe_id,title,body,status,queued_at,created_at,created_by)
+                            VALUES (?,?,?,?,?,?,?)""",
+                         (pipe, title, body, "draft" if draft else "queued", now, now, author))
         if request is not None:
             db.execute("INSERT INTO pipe_assignment_requests VALUES (?,?,?)", (pipe, request, row.lastrowid))
     return dict(id=row.lastrowid, pipe_id=pipe)
@@ -193,7 +280,7 @@ def enqueue(db, pipe, title, body, request=None, *, draft=False):
 
 def set_readiness(db, pipe, task, ready):
     status = "queued" if ready else "draft"
-    with task_write(db, draft=not ready):
+    with task_write(db):
         row = db.execute("SELECT status, body, queued_at FROM pipe_tasks WHERE pipe_id=? AND id=?",
                          (pipe, task)).fetchone()
         if row is None:
@@ -219,14 +306,49 @@ def edit_draft(db, pipe, task, title, body):
     return dict(id=task, status="draft")
 
 
-def running_task(db, pipe):
-    row = db.execute("SELECT * FROM pipe_tasks WHERE pipe_id=? AND status='running'", (pipe,)).fetchone()
+def set_status(db, pipe, task, status, member=None):
+    with task_write(db):
+        row = db.execute("SELECT * FROM pipe_tasks WHERE pipe_id=? AND id=?", (pipe, task)).fetchone()
+        if row is None:
+            raise ValueError("unknown task in this pipe")
+        if status == row["status"]:
+            return dict(id=task, status=status)
+        if status in ("queued", "running") and not row["body"].strip():
+            raise ValueError("add instructions before marking the task ready")
+        owner, attempt, claimed_at = row["member_id"], row["attempt"], row["claimed_at"]
+        queued_at = row["queued_at"]
+        if status == "running":
+            worker = get_worker(db, member or invite(db, pipe))
+            if worker["id"] != pipe:
+                raise ValueError("select an agent attached to this pipe")
+            owner = worker["member_id"]
+            if running_task(db, pipe, owner):
+                raise ValueError("this agent already has an in-progress task")
+            attempt, claimed_at = attempt + 1, utcstamp()
+        elif status in ("draft", "queued"):
+            owner, claimed_at = None, None
+            if status == "queued":
+                queued_at = utcstamp()
+        db.execute("""UPDATE pipe_tasks SET status=?, member_id=?, attempt=?, claimed_at=?, queued_at=? WHERE id=?""",
+                   (status, owner, attempt, claimed_at, queued_at, task))
+    return dict(id=task, status=status)
+
+
+def running_task(db, pipe, member=None):
+    sql = "SELECT * FROM pipe_tasks WHERE pipe_id=? AND status='running'"
+    row = (db.execute(sql, (pipe,)).fetchone() if member is None
+           else db.execute(sql + " AND member_id=?", (pipe, member)).fetchone())
     return dict(row) if row else None
 
 
 def current(db, worker):
     with transaction(db):
-        return running_task(db, get_worker(db, worker)["id"])
+        scope = get_worker(db, worker)
+        return running_task(db, scope["id"], scope["member_id"])
+
+
+def wait_target(worker):
+    return ("pipe_members", "id") if worker.startswith("M-") else ("pipes", "worker")
 
 
 def _claim(db, worker, wait_id=None, waiting_until=None):
@@ -234,19 +356,24 @@ def _claim(db, worker, wait_id=None, waiting_until=None):
         pipe = get_worker(db, worker)
         if pipe["waiting_until"] and pipe["waiting_until"] > utcstamp() and pipe["wait_id"] != wait_id:
             raise ValueError("this worker already has a waiting claim")
-        if running_task(db, pipe["id"]):
-            raise RunningTaskError("this pipe already has a running task; use current to resume it")
+        if running_task(db, pipe["id"], pipe["member_id"]):
+            raise RunningTaskError("this worker already has a running task; use current to resume it")
+        table, key_column = wait_target(worker)
         row = db.execute("""SELECT * FROM pipe_tasks WHERE pipe_id=? AND status='queued'
                             ORDER BY queued_at, id LIMIT 1""", (pipe["id"],)).fetchone()
         if row:
             task = dict(row, status="running", attempt=row["attempt"] + 1, claimed_at=utcstamp())
-            db.execute("UPDATE pipe_tasks SET status=:status, attempt=:attempt, claimed_at=:claimed_at WHERE id=:id",
-                       task)
-            db.execute("UPDATE pipes SET wait_id=NULL, waiting_until=NULL WHERE id=?", (pipe["id"],))
+            if pipe["member_id"] is None:
+                db.execute("UPDATE pipe_tasks SET status=:status, attempt=:attempt, claimed_at=:claimed_at WHERE id=:id",
+                           task)
+            else:
+                db.execute("""UPDATE pipe_tasks SET status=:status, attempt=:attempt, claimed_at=:claimed_at,
+                              member_id=:member_id WHERE id=:id""", dict(task, member_id=pipe["member_id"]))
+            db.execute(f"UPDATE {table} SET wait_id=NULL, waiting_until=NULL WHERE {key_column}=?", (worker,))
             return task, pipe["id"]
         if waiting_until is not None:
-            db.execute("UPDATE pipes SET wait_id=?, waiting_until=? WHERE id=?",
-                       (wait_id, waiting_until, pipe["id"]))
+            db.execute(f"UPDATE {table} SET wait_id=?, waiting_until=? WHERE {key_column}=?",
+                       (wait_id, waiting_until, worker))
         return None, pipe["id"]
 
 
@@ -273,17 +400,23 @@ def claim(db, worker, wait):
         return None
     finally:
         with transaction(db, write=True):
-            db.execute("UPDATE pipes SET wait_id=NULL, waiting_until=NULL WHERE worker=? AND wait_id=?",
-                       (worker, wait_id))
+            table, key_column = wait_target(worker)
+            if table == "pipes" or supports_members(db):
+                db.execute(f"UPDATE {table} SET wait_id=NULL, waiting_until=NULL WHERE {key_column}=? AND wait_id=?",
+                           (worker, wait_id))
 
 
-def report(db, worker, task_id, attempt, kind, body):
+def report(db, worker, task_id, attempt, kind, body, *, for_review=False):
     body = body_text(body)
-    with transaction(db, write=True):
+    if for_review and kind != "done":
+        raise ValueError("use a done report to send a task for review")
+    with task_write(db) if for_review else transaction(db, write=True):
         pipe = get_worker(db, worker)
         task = db.execute("SELECT * FROM pipe_tasks WHERE id=? AND pipe_id=?", (task_id, pipe["id"])).fetchone()
         if task is None:
             raise ValueError("task does not belong to this pipe")
+        if dict(task).get("member_id") != pipe["member_id"]:
+            raise ValueError("task belongs to another agent in this pipe")
         recorded = db.execute("SELECT id FROM pipe_reports WHERE task_id=? AND attempt=? AND kind=? AND body=?",
                               (task_id, attempt, kind, body)).fetchone()
         if recorded:
@@ -293,13 +426,13 @@ def report(db, worker, task_id, attempt, kind, body):
         cursor = db.execute("INSERT INTO pipe_reports(task_id,attempt,kind,body,at) VALUES (?,?,?,?,?)",
                             (task_id, attempt, kind, body, utcstamp()))
         if kind != "progress":
-            db.execute("UPDATE pipe_tasks SET status=? WHERE id=?", (kind, task_id))
+            db.execute("UPDATE pipe_tasks SET status=? WHERE id=?", ("waiting_review" if for_review else kind, task_id))
     return dict(id=cursor.lastrowid, task_id=task_id)
 
 
 def retry(db, pipe, task_id, attempt):
-    with transaction(db, write=True):
-        updated = db.execute("""UPDATE pipe_tasks SET status='queued', queued_at=?, claimed_at=NULL
+    with task_write(db):
+        updated = db.execute("""UPDATE pipe_tasks SET status='queued', queued_at=?, claimed_at=NULL, member_id=NULL
                                 WHERE pipe_id=? AND id=? AND attempt=? AND status IN ('blocked','running')""",
                              (utcstamp(), pipe, task_id, attempt))
         if not updated.rowcount:
@@ -329,12 +462,19 @@ def reports(db, pipe, after, limit, wait=0):
         time.sleep(min(0.2, remaining))
 
 
-def detail_version(db, pipe, worker):
+def member_labels(db, pipe):
+    rows = db.execute("""SELECT m.*, EXISTS(SELECT 1 FROM pipe_tasks t WHERE t.member_id=m.id AND t.status='running') AS busy
+                         FROM pipe_members m WHERE m.pipe_id=? ORDER BY m.attached_at, m.id""", (pipe,))
+    return [dict(id=row["id"], label=session_label(row["vendor"], row["session_name"], row["session_id"]),
+                 detached=bool(row["detached_at"]), busy=bool(row["busy"])) for row in rows]
+
+
+def detail_version(db, pipe, worker, members):
     states = [tuple(row) for row in db.execute("""
         SELECT id, status, attempt, queued_at, claimed_at FROM pipe_tasks WHERE pipe_id=? ORDER BY id""", (pipe,))]
     latest = db.execute("""SELECT MAX(r.id) FROM pipe_reports r JOIN pipe_tasks t ON t.id=r.task_id
                             WHERE t.pipe_id=?""", (pipe,)).fetchone()[0]
-    return hashlib.sha256(json.dumps([worker, states, latest]).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps([worker, states, latest, members]).encode("utf-8")).hexdigest()
 
 
 def overview(db, project, selected, known_detail=None):
@@ -348,15 +488,30 @@ def overview(db, project, selected, known_detail=None):
             FROM pipes p LEFT JOIN pipe_tasks t ON t.pipe_id=p.id
             WHERE (? IS NULL OR p.project=?)
             GROUP BY p.id ORDER BY p.project, p.name""", (project, project)).fetchall()
-        summaries = [dict(row, waiting=bool(row["waiting_until"] and row["waiting_until"] > utcstamp()))
-                     for row in rows]
+        named = supports_members(db)
+        now = utcstamp()
+        summaries = []
+        for row in rows:
+            summary = dict(row, waiting=bool(row["waiting_until"] and row["waiting_until"] > now))
+            if named:
+                active = db.execute("""SELECT MAX(attached_at) AS attached, MAX(waiting_until) AS waiting
+                                       FROM pipe_members WHERE pipe_id=? AND detached_at IS NULL""",
+                                    (row["id"],)).fetchone()
+                summary["attached_at"] = active["attached"] or row["attached_at"]
+                summary["waiting"] = summary["waiting"] or bool(active["waiting"] and active["waiting"] > now)
+            summaries.append(summary)
         detail = None
         revision = None
         if selected and any(row["id"] == selected for row in rows):
             worker = invite(db, selected)
-            revision = detail_version(db, selected, worker)
+            members = member_labels(db, selected) if named else []
+            revision = detail_version(db, selected, worker, members)
             if revision != known_detail:
                 tasks = [dict(row) for row in db.execute("SELECT * FROM pipe_tasks WHERE pipe_id=? ORDER BY id DESC",
                                                         (selected,))]
-                detail = dict(id=selected, worker=worker, tasks=tasks, reports=_reports(db, selected))
+                labels = {member["id"]: member["label"] for member in members}
+                for task in tasks:
+                    task["agent"] = labels.get(task.get("member_id"))
+                detail = dict(id=selected, worker=worker, tasks=tasks, reports=_reports(db, selected),
+                              members=[member for member in members if not member["detached"]])
     return dict(pipes=summaries, detail=detail, detail_revision=revision)

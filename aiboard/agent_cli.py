@@ -9,8 +9,8 @@ from contextlib import closing
 from pathlib import Path
 
 from . import pipes
-from .pipe_cli import add_draft_parsers, claim_with_signals, input_options, read_body
-from .store import transaction
+from .pipe_cli import add_detach_parser, add_draft_parsers, claim_with_signals, input_options, read_body
+from .store import clean, transaction, utcstamp
 
 
 def add_parser(commands):
@@ -22,6 +22,9 @@ def add_parser(commands):
     role.add_argument("--worker", help="worker invitation from the intended pipe")
     role.add_argument("--project", help="Hop project key or unambiguous name")
     bind.add_argument("--checkout", type=Path, help="worker checkout, defaults to the current directory")
+    bind.add_argument("--vendor", help="agent vendor or client, for example Codex")
+    bind.add_argument("--session-name", help="name of the terminal session")
+    bind.add_argument("--session-id", help="external session ID, defaults to the new AI Board binding ID")
     actions.add_parser("status", help="check for work without taking a task").add_argument("session")
     take = actions.add_parser("take", help="claim one task and return its receipt")
     take.add_argument("session")
@@ -31,6 +34,7 @@ def add_parser(commands):
     report.add_argument("session")
     report.add_argument("receipt", metavar="TASK.ATTEMPT")
     report.add_argument("kind", choices=pipes.REPORT_KINDS)
+    report.add_argument("--for-review", action="store_true", help="send a done report and wait for review")
     input_options(report)
     tasks = actions.add_parser("tasks", help="list a page of task summaries for one pipe")
     tasks.add_argument("session")
@@ -48,6 +52,7 @@ def add_parser(commands):
     assign.add_argument("--draft", action="store_true", help="save without making the task available to a worker")
     input_options(assign)
     add_draft_parsers(actions, scoped=True)
+    add_detach_parser(actions, scoped=True)
     retry = actions.add_parser("retry", help="put a blocked or interrupted attempt back in its pipe")
     retry.add_argument("session")
     retry.add_argument("pipe", help="pipe ID or name in the bound project")
@@ -111,8 +116,17 @@ def file_identity(path):
 
 
 def bind(db, database, args):
+    handle = f"A-{uuid.uuid4().hex[:16]}"
+    identity = None
+    if any(value is not None for value in (args.vendor, args.session_name, args.session_id)):
+        if args.vendor is None or args.session_name is None:
+            raise ValueError("provide both --vendor and --session-name for a named session")
+        identity = (clean(args.vendor, "vendor"), clean(args.session_name, "session name"),
+                    clean(args.session_id if args.session_id is not None else handle, "session ID"))
     if args.worker:
         pipe = pipes.get_worker(db, args.worker, attached=False)
+        if pipe["member_id"] is not None:
+            raise ValueError("use the pipe invitation to bind a session")
         project = project_for(db, pipe["project"])
         if not project["available"]:
             raise ValueError("the worker project checkout is unavailable in Hop")
@@ -124,16 +138,22 @@ def bind(db, database, args):
             raise ValueError("--checkout is for worker bindings")
         project = project_for(db, args.project)
         scope = dict(project=project["id"])
-    handle = f"A-{uuid.uuid4().hex[:16]}"
-    with transaction(db, write=True):
+    if identity:
+        scope["author"] = pipes.session_label(*identity)
+    with pipes.task_write(db) if args.worker and identity else transaction(db, write=True):
+        if args.worker:
+            if identity:
+                scope["worker"] = pipes.attach_member(db, args.worker, *identity)
+            else:
+                pipes.attach_worker(db, args.worker)
         db.execute("CREATE TABLE IF NOT EXISTS agent_bindings (session TEXT PRIMARY KEY NOT NULL, scope TEXT NOT NULL)")
         db.execute("INSERT INTO agent_bindings VALUES (?,?)", (handle, json.dumps(dict(
             database=file_identity(database), **scope))))
-        if args.worker:
-            pipes.attach_worker(db, args.worker)
     result = dict(session=handle, project=project["id"])
     if args.worker:
         result.update(pipe=pipe["name"], checkout=scope["checkout"])
+    if identity:
+        result.update(author=scope["author"])
     return result
 
 
@@ -191,8 +211,11 @@ def status(db, scope):
         return [dict(id=row["id"], name=row["name"], drafts=row["drafts"], queued=row["queued"], running=row["running"],
                      blocked=row["blocked"], waiting=row["waiting"], attached=bool(row["attached_at"])) for row in rows]
     row = next(row for row in rows if row["id"] == scope["pipe"])
-    state = "busy" if row["running"] else "ready" if row["queued"] else "idle"
-    return dict(state=state, queued=row["queued"], blocked=row["blocked"], waiting=row["waiting"])
+    worker = pipes.get_worker(db, scope["worker"])
+    busy = pipes.current(db, scope["worker"]) is not None
+    state = "busy" if busy else "ready" if row["queued"] else "idle"
+    return dict(state=state, queued=row["queued"], blocked=row["blocked"],
+                waiting=bool(worker["waiting_until"] and worker["waiting_until"] > utcstamp()))
 
 
 def task_page(db, pipe, args, *, include_drafts):
@@ -206,13 +229,19 @@ def task_page(db, pipe, args, *, include_drafts):
 
 def task_detail(db, scope, task):
     row = db.execute("""
-        SELECT t.id, p.name AS pipe, t.title, t.body, t.status, t.attempt
+        SELECT t.*, p.name AS pipe
         FROM pipe_tasks t JOIN pipes p ON p.id=t.pipe_id
         WHERE t.id=? AND p.project=? AND (? IS NULL OR (p.id=? AND t.status!='draft'))""",
         (task, scope["project"], scope.get("pipe"), scope.get("pipe"))).fetchone()
     if row is None:
         raise ValueError("that task is outside this agent binding")
-    return dict(row)
+    result = {key: row[key] for key in ("id", "pipe", "title", "body", "status", "attempt")}
+    if pipes.supports_members(db):
+        result.update(created_at=row["created_at"], created_by=row["created_by"])
+        if row["member_id"] is not None:
+            labels = pipes.member_labels(db, row["pipe_id"])
+            result["agent"] = next(member["label"] for member in labels if member["id"] == row["member_id"])
+    return result
 
 
 def receipt_parts(value):
@@ -245,7 +274,7 @@ def perform(db, database, args, scope):
         if action == "resume":
             return received_task(pipes.current(db, worker))
         task, attempt = receipt_parts(args.receipt)
-        return pipes.report(db, worker, task, attempt, args.kind, read_body(args))
+        return pipes.report(db, worker, task, attempt, args.kind, read_body(args), for_review=args.for_review)
     with transaction(db):
         if action == "task":
             return task_detail(db, scope, args.id)
@@ -262,7 +291,12 @@ def perform(db, database, args, scope):
         return pipes.set_readiness(db, pipe, args.task, args.state == "ready")
     if action == "edit-draft":
         return pipes.edit_draft(db, pipe, args.task, args.title, read_body(args))
-    return pipes.enqueue(db, pipe, args.title, read_body(args), request=args.request, draft=args.draft)
+    if action == "set-status":
+        return pipes.set_status(db, pipe, args.task, pipes.STATUS_NAMES[args.status], args.agent)
+    if action == "detach-agent":
+        return pipes.detach_member(db, pipe, args.agent)
+    author = scope.get("author") or pipes.session_label("Unknown vendor", "Unnamed session", args.session)
+    return pipes.enqueue(db, pipe, args.title, read_body(args), request=args.request, draft=args.draft, author=author)
 
 
 def run(args):

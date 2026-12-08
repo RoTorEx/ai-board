@@ -82,13 +82,16 @@ final class BoardModel: ObservableObject {
         await refresh()
     }
 
-    func setReady(_ ready: Bool, for task: PipeTask, in pipe: ProjectPipe) async throws {
-        _ = try await client.run(["set-readiness", pipe.id, String(task.id), ready ? "ready" : "draft"])
+    func setStatus(_ status: TaskStatus, for task: PipeTask, in pipe: ProjectPipe, agent: String?) async throws {
+        var args = ["set-status", pipe.id, String(task.id), status.rawValue]
+        if let agent { args += ["--agent", agent] }
+        _ = try await client.run(args)
         await refresh()
     }
 
-    func retry(_ task: PipeTask, in pipe: ProjectPipe) async throws {
-        _ = try await client.run(["retry", pipe.id, String(task.id), String(task.attempt)])
+    func detach(_ member: PipeMember?, from pipe: ProjectPipe) async throws {
+        let args = member.map { ["detach-agent", pipe.id, $0.id] } ?? ["replace-worker", pipe.id]
+        _ = try await client.run(args)
         await refresh()
     }
 }
@@ -98,6 +101,7 @@ struct BoardView: View {
     @StateObject private var model = BoardModel()
     @State private var choosingProject = false
     @State private var showingSettings = false
+    @State private var attaching = false
     @State private var form: BoardForm?
     @State private var taskFilter: TaskFilter = .all
     @State private var copyLabel: String?
@@ -160,6 +164,14 @@ struct BoardView: View {
                     taskFilter = .all
                 case .draft(let pipe, let task):
                     try await model.editDraft(task, title: title, body: body, in: pipe)
+                }
+            }
+        }
+        .sheet(isPresented: $attaching) {
+            if let project = model.project, let detail = model.detail {
+                AgentConnectionSheet { vendor, name, sessionID in
+                    copy(model.client.workerPrompt(detail.worker, project: project, vendor: vendor, name: name,
+                                                   sessionID: sessionID), label: "Agent prompt copied")
                 }
             }
         }
@@ -229,13 +241,8 @@ struct BoardView: View {
             VStack(spacing: 0) {
                 pipeHeader(pipe, detail: detail, project: project)
                 Divider()
-                HStack(spacing: 0) {
-                    tasksColumn(pipe, tasks: detail.tasks)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    Divider()
-                    reportsColumn(detail.reports)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                }
+                agentRoster(pipe, members: detail.members)
+                tasksColumn(pipe, detail: detail)
             }
         } else if model.project == nil {
             VStack(spacing: 0) {
@@ -267,13 +274,13 @@ struct BoardView: View {
             }
             Spacer()
             Button {
-                copy(prompt, label: "Worker prompt copied")
+                attaching = true
             } label: {
-                Label("Attach Worker", systemImage: "link")
+                Label("Attach Agent", systemImage: "link")
             }
             .onDrag { NSItemProvider(object: prompt as NSString) }
             .disabled(!project.available)
-            .help(project.available ? "Drag into an agent’s input or click to copy the worker prompt"
+            .help(project.available ? "Click to name a session or drag to give the agent connection instructions"
                   : "Restore the project in Hop to connect a worker")
             Button {
                 form = .task(pipe)
@@ -286,70 +293,135 @@ struct BoardView: View {
         .padding(16)
     }
 
-    private func tasksColumn(_ pipe: ProjectPipe, tasks: [PipeTask]) -> some View {
-        let visible = tasks.filter(taskFilter.includes)
+    @ViewBuilder
+    private func agentRoster(_ pipe: ProjectPipe, members: [PipeMember]) -> some View {
+        if !members.isEmpty || pipe.attachedAt != nil {
+            DisclosureGroup("Agents (\(members.isEmpty ? 1 : members.count))") {
+                if members.isEmpty {
+                    agentRow("Classic worker", busy: pipe.running > 0) { detach(nil, from: pipe) }
+                } else {
+                    ForEach(members) { member in
+                        agentRow(member.label, busy: member.busy) { detach(member, from: pipe) }
+                    }
+                }
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 9)
+            Divider()
+        }
+    }
+
+    private func agentRow(_ label: String, busy: Bool, disconnect: @escaping () -> Void) -> some View {
+        HStack {
+            Text(label).textSelection(.enabled)
+            Spacer()
+            Button("Open in iTerm2") {}.disabled(true)
+            Button("Detach", action: disconnect)
+                .disabled(busy)
+                .help(busy ? "Resolve the in-progress task before detaching" : "Detach this session from the pipe")
+        }
+        .font(.callout)
+        .controlSize(.small)
+        .padding(.top, 5)
+    }
+
+    private func detach(_ member: PipeMember?, from pipe: ProjectPipe) {
+        Task {
+            do { try await model.detach(member, from: pipe) }
+            catch { actionError = error.localizedDescription }
+        }
+    }
+
+    private func tasksColumn(_ pipe: ProjectPipe, detail: PipeDetail) -> some View {
+        let visible = detail.tasks.filter(taskFilter.includes)
+        let reports = Dictionary(grouping: detail.reports, by: \.taskId)
         return PipeColumn(title: "Tasks", empty: visible.isEmpty, emptyLabel: taskFilter.emptyLabel) {
             Picker("Filter tasks", selection: $taskFilter) {
                 Text("All").tag(TaskFilter.all)
                 Text("Drafts \(pipe.drafts)").tag(TaskFilter.drafts)
-                Text("Ready \(pipe.queued)").tag(TaskFilter.ready)
+                Text("To Do \(pipe.queued)").tag(TaskFilter.ready)
             }
             .labelsHidden()
             .pickerStyle(.segmented)
             .padding([.horizontal, .bottom], 12)
         } content: {
             ForEach(visible) { task in
-                EntryCard(title: task.title, detail: task.detailLine, bodyText: task.body,
-                          tint: taskTint(task), badge: task.statusLabel) {
-                    if task.status == "draft" {
-                        HStack {
-                            Button("Edit Draft") { form = .draft(pipe, task) }
-                            Spacer()
-                            Button("Mark Ready") { changeReadiness(true, for: task, in: pipe) }
-                                .disabled(task.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }.controlSize(.small)
-                    } else if task.status == "queued" {
-                        Button("Return to Draft") { changeReadiness(false, for: task, in: pipe) }
-                            .controlSize(.small)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
+                taskCard(task, in: pipe, members: detail.members, reports: reports[task.id] ?? [])
+            }
+        }
+    }
+
+    private func taskCard(_ task: PipeTask, in pipe: ProjectPipe, members: [PipeMember], reports: [PipeReport]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(task.title).font(.callout.weight(.semibold))
+                Spacer()
+                statusMenu(task, in: pipe, members: members)
+            }
+            HStack(spacing: 8) {
+                Text(task.detailLine)
+                if let created = task.createdAt {
+                    Text("Created \(created.formatted(date: .abbreviated, time: .shortened))")
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            if let author = task.createdBy {
+                Text("By \(author)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Text("Agent  \(task.agentLabel)")
+                .font(.caption).textSelection(.enabled)
+            if !task.body.isEmpty {
+                Text(task.body).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            if task.status == "draft" {
+                Button("Edit Draft") { form = .draft(pipe, task) }.controlSize(.small)
+            }
+            if !reports.isEmpty {
+                DisclosureGroup("Reports (\(reports.count))") {
+                    ForEach(reports) { report in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(report.statusLine).font(.caption).foregroundStyle(.secondary)
+                            Text(report.body).font(.callout).textSelection(.enabled)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 5)
                     }
                 }
-                .contextMenu {
-                    if task.status == "blocked" {
-                        Button("Requeue Task") {
-                            Task {
-                                do { try await model.retry(task, in: pipe) }
-                                catch { actionError = error.localizedDescription }
-                            }
+                .padding(.top, 3)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func statusMenu(_ task: PipeTask, in pipe: ProjectPipe, members: [PipeMember]) -> some View {
+        Menu(task.statusLabel) {
+            ForEach(TaskStatus.allCases, id: \.rawValue) { status in
+                if status == .inProgress && !members.isEmpty {
+                    Menu(status.label) {
+                        ForEach(members) { member in
+                            Button(member.label) { changeStatus(status, for: task, in: pipe, agent: member.id) }
+                                .disabled(member.busy)
                         }
                     }
+                    .disabled(task.status == "running")
+                } else {
+                    Button(status.label) { changeStatus(status, for: task, in: pipe) }
+                        .disabled(status.databaseValue == task.status ||
+                                  (status == .inProgress && (pipe.attachedAt == nil || pipe.running > 0)))
                 }
             }
         }
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel("Status, \(task.statusLabel)")
     }
 
-    private func taskTint(_ task: PipeTask) -> Color {
-        switch task.status {
-        case "queued": return .green
-        case "running": return .blue
-        case "blocked": return .orange
-        default: return .secondary
-        }
-    }
-
-    private func changeReadiness(_ ready: Bool, for task: PipeTask, in pipe: ProjectPipe) {
+    private func changeStatus(_ status: TaskStatus, for task: PipeTask, in pipe: ProjectPipe, agent: String? = nil) {
         Task {
-            do { try await model.setReady(ready, for: task, in: pipe) }
+            do { try await model.setStatus(status, for: task, in: pipe, agent: agent) }
             catch { actionError = error.localizedDescription }
-        }
-    }
-
-    private func reportsColumn(_ reports: [PipeReport]) -> some View {
-        PipeColumn(title: "Reports", empty: reports.isEmpty, emptyLabel: "No reports yet", controls: {}) {
-            ForEach(reports.reversed()) { report in
-                EntryCard(title: report.title, detail: report.statusLine,
-                          bodyText: report.body, tint: report.kind == "blocked" ? .orange : .secondary) {}
-            }
         }
     }
 
@@ -360,6 +432,28 @@ struct BoardView: View {
         Task {
             try? await Task.sleep(nanoseconds: 1_800_000_000)
             if copyLabel == label { copyLabel = nil }
+        }
+    }
+}
+
+enum TaskStatus: String, CaseIterable {
+    case draft, toDo = "to-do", inProgress = "in-progress", waiting = "waiting-for-review", review, done, blocked
+
+    var label: String {
+        switch self {
+        case .toDo: return "To Do"
+        case .inProgress: return "In Progress"
+        case .waiting: return "Waiting for Review"
+        default: return rawValue.capitalized
+        }
+    }
+
+    var databaseValue: String {
+        switch self {
+        case .toDo: return "queued"
+        case .inProgress: return "running"
+        case .waiting: return "waiting_review"
+        default: return rawValue
         }
     }
 }
@@ -486,38 +580,35 @@ private struct PipeColumn<Controls: View, Content: View>: View {
     }
 }
 
-private struct EntryCard<Actions: View>: View {
-    let title: String
-    let detail: String
-    let bodyText: String
-    let tint: Color
-    var badge: String? = nil
-    @ViewBuilder let actions: () -> Actions
+private struct AgentConnectionSheet: View {
+    let copy: (String, String, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var vendor = ""
+    @State private var name = ""
+    @State private var sessionID = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.callout.weight(.semibold))
-                if let badge {
-                    Spacer(minLength: 4)
-                    Text(badge)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(tint)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(tint.opacity(0.13), in: Capsule())
-                        .fixedSize()
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Attach Agent").font(.headline)
+            TextField("Vendor", text: $vendor)
+            TextField("Session name", text: $name)
+            TextField("Session ID (optional)", text: $sessionID)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Copy Connection Prompt") {
+                    copy(vendor.trimmingCharacters(in: .whitespacesAndNewlines),
+                         name.trimmingCharacters(in: .whitespacesAndNewlines),
+                         sessionID.trimmingCharacters(in: .whitespacesAndNewlines))
+                    dismiss()
                 }
+                .keyboardShortcut(.defaultAction)
+                .disabled(vendor.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                          name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            Text(detail).font(.caption).foregroundStyle(badge == nil ? tint : .secondary)
-            if !bodyText.isEmpty {
-                Text(bodyText).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
-            actions()
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+        .padding(18)
+        .frame(width: 395)
     }
 }
 

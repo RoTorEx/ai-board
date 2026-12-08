@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Connect multiple named agent sessions to one pipe and show the session that took each task.
+- Add task status menus, creation details, and reports grouped under their tasks.
+- Add the Paper Cut app icon to the macOS bundle.
 - Save pipe tasks as drafts and release them to the ready queue from the desktop or CLI.
 - Add a scoped agent CLI for project and worker bindings, inbox claims, attempt recovery and incremental reports.
 - Use the scoped interface in desktop worker and orchestrator handoffs.

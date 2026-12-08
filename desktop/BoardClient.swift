@@ -41,11 +41,15 @@ struct PipeTask: Decodable, Identifiable, Equatable {
     let body: String
     let status: String
     let attempt: Int
+    let createdAt: Date?
+    let createdBy: String?
+    let agent: String?
 
     var statusLabel: String {
         switch status {
-        case "queued": return "Ready"
+        case "queued": return "To Do"
         case "running": return "In Progress"
+        case "waiting_review": return "Waiting for Review"
         default: return status.capitalized
         }
     }
@@ -54,6 +58,18 @@ struct PipeTask: Decodable, Identifiable, Equatable {
         let label = "#\(id)"
         return attempt > 1 ? "\(label) · Attempt \(attempt)" : label
     }
+
+    var agentLabel: String {
+        if let agent { return agent }
+        if status == "running" { return "Classic worker" }
+        return attempt > 0 && status != "queued" && status != "draft" ? "Session unavailable" : "Unassigned"
+    }
+}
+
+struct PipeMember: Decodable, Identifiable, Equatable {
+    let id: String
+    let label: String
+    let busy: Bool
 }
 
 struct PipeReport: Decodable, Identifiable, Equatable {
@@ -77,6 +93,7 @@ struct PipeDetail: Decodable, Equatable {
     let worker: String
     let tasks: [PipeTask]
     let reports: [PipeReport]
+    let members: [PipeMember]
 }
 
 struct ProjectSnapshot: Decodable, Equatable {
@@ -156,25 +173,31 @@ actor BoardClient {
         return try decoder.decode(type, from: run(args))
     }
 
-    nonisolated func workerPrompt(_ worker: String, project: Project) -> String {
-        let command = shellCommand(["agent", "bind", "--worker", worker])
+    nonisolated func workerPrompt(_ worker: String, project: Project, vendor: String? = nil,
+                                  name: String? = nil, sessionID: String = "") -> String {
+        var args = ["agent", "bind", "--worker", worker, "--vendor", vendor ?? "VENDOR", "--session-name", name ?? "NAME"]
+        if !sessionID.isEmpty { args += ["--session-id", sessionID] }
+        let command = shellCommand(args)
+        let identity = vendor == nil ? " Replace VENDOR and NAME with your client and this session's name. Add --session-id if known." : ""
         let location = project.path.map { " Hop lists the primary checkout at \(quote($0))." } ?? ""
         return [
             "Work this AI Board pipe for \(quote(project.id)).\(location)",
-            "Run \(command) from the intended checkout and keep the returned session as SESSION.",
+            "Run \(command) from the intended checkout and keep the returned session as SESSION.\(identity)",
             "Reuse the command prefix through agent.",
             "Use 'take SESSION --wait 60' for work, 'status SESSION' to check without taking,",
             "and 'resume SESSION' after an interruption.",
             "Report with 'report SESSION TASK.ATTEMPT progress|blocked|done --text BODY',",
             "using the receipt from take or resume.",
+            "Add '--for-review' to a done report when the work needs review.",
             "After reporting done or blocked, take the next task. Tell the operator when a wait returns idle."
         ].joined(separator: " ")
     }
 
     nonisolated func coordinatorPrompt(_ project: String) -> String {
-        let command = shellCommand(["agent", "bind", "--project", project])
+        let command = shellCommand(["agent", "bind", "--project", project, "--vendor", "VENDOR", "--session-name", "NAME"])
         return [
             "Coordinate this project in AI Board. Run \(command) and keep the returned session as SESSION.",
+            "Replace VENDOR and NAME with your client and this session's name. Add --session-id if known.",
             "Reuse the command prefix through agent.",
             "Use 'status SESSION' to see pipes and 'assign SESSION PIPE TITLE --request KEY --draft --text BODY' to save a draft.",
             "Use 'set-readiness SESSION PIPE TASK ready' when asked to release a draft.",

@@ -18,7 +18,8 @@ def input_options(parser):
 def add_draft_parsers(actions, *, scoped=False):
     readiness = actions.add_parser("set-readiness", help="mark a task ready or return it to draft before pickup")
     edit = actions.add_parser("edit-draft", help="update the title and instructions of a draft")
-    for parser in (readiness, edit):
+    status = actions.add_parser("set-status", help="change a task's workflow status")
+    for parser in (readiness, edit, status):
         if scoped:
             parser.add_argument("session")
         parser.add_argument("pipe")
@@ -26,6 +27,16 @@ def add_draft_parsers(actions, *, scoped=False):
     readiness.add_argument("state", choices=("draft", "ready"))
     edit.add_argument("title")
     input_options(edit)
+    status.add_argument("status", choices=pipes.STATUS_NAMES)
+    status.add_argument("--agent", help="connected agent ID for a manual In Progress assignment")
+
+
+def add_detach_parser(actions, *, scoped=False):
+    detach = actions.add_parser("detach-agent", help="disconnect an agent from one pipe")
+    if scoped:
+        detach.add_argument("session")
+    detach.add_argument("pipe")
+    detach.add_argument("agent")
 
 
 def add_parser(commands):
@@ -48,6 +59,7 @@ def add_parser(commands):
     assign.add_argument("--draft", action="store_true", help="save without making the task available to a worker")
     input_options(assign)
     add_draft_parsers(actions)
+    add_detach_parser(actions)
     actions.add_parser("attach", help="join a pipe and get worker instructions").add_argument("worker")
     pick = actions.add_parser("claim", help="claim one task or return JSON null")
     pick.add_argument("worker")
@@ -58,6 +70,7 @@ def add_parser(commands):
     report.add_argument("task", type=int)
     report.add_argument("attempt", type=int)
     report.add_argument("kind", choices=pipes.REPORT_KINDS)
+    report.add_argument("--for-review", action="store_true", help="send a done report and wait for review")
     input_options(report)
     reports = actions.add_parser("reports", help="read new reports in chronological order")
     reports.add_argument("pipe")
@@ -123,12 +136,17 @@ def run(db, args):
         result = pipes.set_readiness(db, args.pipe, args.task, args.state == "ready")
     elif action == "edit-draft":
         result = pipes.edit_draft(db, args.pipe, args.task, args.title, read_body(args))
+    elif action == "set-status":
+        result = pipes.set_status(db, args.pipe, args.task, pipes.STATUS_NAMES[args.status], args.agent)
+    elif action == "detach-agent":
+        result = pipes.detach_member(db, args.pipe, args.agent)
     elif action == "claim":
         result = claim_with_signals(db, args.worker, args.wait)
     elif action == "current":
         result = pipes.current(db, args.worker)
     elif action == "report":
-        result = pipes.report(db, args.worker, args.task, args.attempt, args.kind, read_body(args))
+        result = pipes.report(db, args.worker, args.task, args.attempt, args.kind, read_body(args),
+                              for_review=args.for_review)
     elif action == "reports":
         result = pipes.reports(db, args.pipe, args.after, args.limit)
     else:

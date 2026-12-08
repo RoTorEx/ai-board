@@ -10,6 +10,8 @@
     <string>AI Board</string>
     <key>CFBundleIdentifier</key>
     <string>com.rotorex.aiboard.desktop</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleName</key>
     <string>AI Board</string>
     <key>CFBundlePackageType</key>

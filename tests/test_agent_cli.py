@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 
 CLI = Path(__file__).resolve().parents[1] / "ai-board"
@@ -79,6 +80,66 @@ class AgentCLITests(unittest.TestCase):
         self.call("agent", "set-readiness", coordinator, "Review", task, "ready")
         taken = self.call("agent", "take", worker)
         self.assertEqual((taken["receipt"], taken["body"]), (f"{task}.1", "Run the checks."))
+
+    def test_two_named_sessions_share_a_pipe_and_keep_independent_claims(self):
+        classic = self.call("agent", "bind", "--worker", self.worker)["session"]
+        queued = self.call("pipe", "enqueue", self.pipe, "Classic work", "--text", "Finish the prior work.")
+        initial = self.call("agent", "take", classic)
+        first_bind = ("agent", "bind", "--worker", self.worker, "--vendor", "Codex", "--session-name", "Tracker tests",
+                      "--session-id", "codex-123")
+        self.call(*first_bind, error="resolve the classic worker")
+        self.call("agent", "report", classic, initial["receipt"], "done", "--text", "Classic report")
+        first = self.call(*first_bind)["session"]
+        second = self.call("agent", "bind", "--worker", self.worker, "--vendor", "Opus", "--session-name", "Tracker UI",
+                           "--session-id", "opus-456")["session"]
+        self.call("pipe", "attach", self.worker, error="named agent sessions")
+        self.call("agent", "take", classic, error="attach this worker")
+
+        coordinator = self.call("agent", "bind", "--project", "personal/lab", "--vendor", "Antigravity",
+                                "--session-name", "Tracker planning", "--session-id", "plan-123")["session"]
+        tasks = [self.call("agent", "assign", coordinator, "Review", title, "--text", "Run one check.")["id"]
+                 for title in ("Worker task A", "Worker task B")]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            taken = list(pool.map(lambda handle: self.call("agent", "take", handle), (first, second)))
+        self.assertEqual({entry["receipt"] for entry in taken}, {f"{task}.1" for task in tasks})
+        self.assertEqual(self.call("agent", "resume", first), taken[0])
+        self.call("agent", "report", second, taken[0]["receipt"], "done", "--text", "Wrong session",
+                  error="another agent")
+
+        snapshot = self.call("pipe", "list", "--selected", self.pipe)["detail"]
+        ids = {member["label"]: member["id"] for member in snapshot["members"]}
+        member = ids["Codex (Tracker tests) | codex-123"]
+        task = int(taken[0]["receipt"].split(".")[0])
+        self.call("agent", "detach-agent", coordinator, "Review", member, error="in-progress task")
+        self.call("agent", "report", first, taken[0]["receipt"], "done", "--for-review", "--text", "Review evidence")
+        detail = self.call("agent", "task", coordinator, task)
+        self.assertEqual(detail["status"], "waiting_review")
+        self.assertEqual(detail["agent"], "Codex (Tracker tests) | codex-123")
+        self.assertEqual(detail["created_by"], "Antigravity (Tracker planning) | plan-123")
+        self.assertEqual(self.call("agent", "status", first)["state"], "idle")
+        self.assertEqual(self.call("agent", "status", second)["state"], "busy")
+        self.call("agent", "set-status", coordinator, "Review", task, "review")
+        self.call("agent", "set-status", coordinator, "Review", task, "done")
+        self.call("agent", "detach-agent", coordinator, "Review", member)
+        self.call(*first_bind)
+        self.call("agent", "status", first, error="unknown worker reference")
+        after = self.call("pipe", "list", "--selected", self.pipe)["detail"]
+        self.assertEqual({(report["task_id"], report["body"]) for report in after["reports"]},
+                         {(queued["id"], "Classic report"), (task, "Review evidence")})
+        saved = self.call("agent", "task", coordinator, task)
+        self.assertEqual((saved["agent"], saved["created_at"]), (detail["agent"], detail["created_at"]))
+
+    def test_user_creation_time_stays_fixed_through_draft_edits_and_release(self):
+        coordinator = self.call("agent", "bind", "--project", "personal/lab")["session"]
+        task = self.call("pipe", "enqueue", self.pipe, "Operator draft", "--draft", "--text", "")["id"]
+        before = self.call("agent", "task", coordinator, task)
+        self.assertTrue(before["created_at"])
+        self.assertEqual(before["created_by"], "User")
+        self.call("agent", "edit-draft", coordinator, "Review", task, "Operator draft", "--text", "Verify the UI.")
+        self.call("agent", "set-status", coordinator, "Review", task, "to-do")
+        after = self.call("agent", "task", coordinator, task)
+        self.assertEqual(after["created_at"], before["created_at"])
+        self.assertEqual(after["status"], "queued")
 
     def test_worker_checkout_status_and_stale_receipt(self):
         self.call("agent", "bind", "--worker", self.worker, cwd=self.other, error="registered project checkout")

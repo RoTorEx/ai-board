@@ -104,35 +104,39 @@ This runs the checks, builds and verifies the app, installs it at `/Applications
 
 Use `make desktop` to build a standalone test bundle in `.build` without installing it. The CLI installer and updater described above have their own destination.
 
-Choose a Hop project, add a named pipe for a worker, and drag **Attach Worker** into an agent's input or click it to copy the prompt. Submit the prompt in the intended session. Use **Copy Orchestrator Prompt** in the project toolbar to give another session the commands for assigning tasks and reading reports. New tasks can also be sent from the window. **Tasks** and **Reports** refresh while the window is open.
+Choose a Hop project and add a named pipe. Use **Attach Agent** to name a session and copy its connection prompt, or drag the action into an agent's input. Submit the prompt in the intended session. Use **Copy Orchestrator Prompt** in the project toolbar to give another session the commands for assigning tasks and reading reports.
 
-**New Task** saves a draft by default. Add or revise instructions with **Edit Draft**, then choose **Mark Ready** to put that task into the worker's queue. Choose **Ready for work** in the new task form to queue it when saving. Use **Return to Draft** to take a ready task out of the queue before it is claimed. The **Drafts** and **Ready** filters show which tasks are still being prepared and which are due for pickup.
+A pipe can hold several named agent sessions, each with its own in-progress task. **Agents** shows who is connected. The vendor, session name and session ID display as `Vendor (Session Name) | ID`. Use the session name you recognize in your terminal. **Detach** removes an idle session from the pipe. **Open in iTerm2** is a disabled control for terminal navigation.
+
+**New Task** saves a draft by default. Add or revise instructions with **Edit Draft**, then select **To Do** in the card's status menu to release the task. The menu also includes **In Progress**, **Waiting for Review**, **Review**, **Done** and **Blocked**. When the agent takes the task, its session appears on the card. The card shows the creation time and author, and its own **Reports** group contains the chronological reports for that task. Older tasks may have no recorded creation time or author.
 
 **Waiting for work** means a CLI process has registered a bounded wait. A queued task with **Needs a nudge** can be collected the next time the agent checks its track. **Task claimed** describes the recorded claim. A worker can explicitly recover its running task after a restart. After checking the effects of the prior attempt, an orchestrator can requeue it. A delayed report or retry for an older attempt cannot change the new one.
 
 Pipes use `~/.local/state/ai-board/pipes.db`. Use `AI_BOARD_PIPE_DB` or `--db` to choose another file. For a test window, run `open -na ".build/AI Board.app" --args --db /absolute/path/to/test-pipes.db`. Every session in the pilot needs write access to that database and its SQLite sidecars.
 
+The database stores each pipe with its Hop project key, each task and session with its pipe, and every report with its task ID and attempt. The project checkout location comes from Hop.
+
 ## Agent CLI
 
 The current source includes `ai-board agent`. An agent can use it without the window. Install a development CLI with `make install-local PREFIX="$HOME/.toolbelt/ai-board"`, or use the `Contents/Resources/ai-board.pyz` in a desktop build that includes it. Check with `ai-board agent --help`.
 
-The window's **Attach Worker** prompt carries its exact CLI, database, Hop project and worker invitation. Drag it into the agent's input, or click to copy and paste it. Submit it once from the agent's intended project checkout. The agent keeps the returned `session` for later turns. To reconnect after a restart, use the same session or connect the same invitation again from the intended checkout.
+The window's **Attach Agent** prompt carries its exact CLI, database, Hop project and worker invitation. Submit it once from the agent's intended project checkout. The agent keeps the returned AI Board `session` handle for later turns. The optional external `--session-id` identifies the terminal session on the board. When omitted, the board uses the initial binding handle. To reconnect, use the saved handle or bind with the same vendor and session ID.
 
 ```sh
-ai-board agent bind --worker W-...
+ai-board agent bind --worker W-... --vendor Codex --session-name "Tracker checks" --session-id YOUR_SESSION_ID
 ai-board agent status A-...
 ai-board agent take A-... --wait 60
 ai-board agent report A-... 42.1 progress --text 'Verified the candidate build.'
 ai-board agent report A-... 42.1 done --file evidence.md
 ```
 
-Replace `A-...` with the returned session and `42.1` with the actual receipt from `take` or `resume`. `status` checks without taking work. `take` defaults to an immediate check, or waits up to 300 seconds when requested. A wait can receive the next task during an active turn. After an idle result, ask the agent to check its track again to start another turn. Use `resume` to recover an in-flight attempt explicitly. `progress` keeps an attempt running. `blocked` and `done` finish it.
+Replace `A-...` with the returned session and `42.1` with the actual receipt from `take` or `resume`. `status` checks without taking work. `take` defaults to an immediate check, or waits up to 300 seconds when requested. A wait can receive the next task during an active turn. After an idle result, ask the agent to check its track again to start another turn. Use `resume` to recover an in-flight attempt explicitly. A done report with `--for-review` moves the task to **Waiting for Review**.
 
 An orchestrator can use **Copy Orchestrator Prompt** or bind by Hop project key. Use the same key on a repeated request for the same intended assignment. Use a fresh key for a new assignment, including one with identical text.
 
 ```sh
 ai-board agent projects
-ai-board agent bind --project personal/example
+ai-board agent bind --project personal/example --vendor Opus --session-name "Tracker planning" --session-id YOUR_SESSION_ID
 ai-board agent status A-...
 ai-board agent assign A-... "Build verification" "Check the candidate" --request build-42 --file brief.md
 ai-board agent tasks A-... "Build verification"
@@ -148,13 +152,14 @@ ai-board agent assign A-... "Build verification" "Check the candidate" --request
 ai-board agent edit-draft A-... "Build verification" 42 "Check the candidate" --file brief.md
 ai-board agent set-readiness A-... "Build verification" 42 ready
 ai-board agent set-readiness A-... "Build verification" 42 draft
+ai-board agent set-status A-... "Build verification" 42 review
 ```
 
 Use the task ID returned by `assign`. Plain `assign` queues work immediately. The desktop orchestrator prompt uses `--draft` for preparation and a separate readiness command for release. Worker bindings list and take tasks after release.
 
 Use the returned report cursor to read new reports. Add `--wait 60` to wait for the next report during an active turn. The task cursor pages newly created IDs. Re-read a task by ID to see its current state or full brief. A worker can leave the pipe argument out for its own tasks and reports. Retry only after checking the interrupted attempt's effects. New assignments and retries use SQLite transactions.
 
-Bindings live in the selected database and retain its file identity. A worker binding also holds its pipe, invitation and checkout identity. Ordinary subdirectories are supported. A linked Git worktree must contain the same project-relative directory. Rebind after moving to another checkout or restoring the board to a different file. A worker invitation identifies a shared worker within the local account. Connect each pipe to the session that should act on it. Use `pipe replace-worker PIPE` to retire the previous invitation after resolving running work.
+Bindings live in the selected database and retain its file identity. A worker binding also holds its pipe, session membership and checkout identity. Ordinary subdirectories are supported. A linked Git worktree must contain the same project-relative directory. Rebind after moving to another checkout or restoring the board to a different file. Finish a classic worker's running task before enrolling the first named session on its pipe. A named pipe uses individual session memberships for claims and reports. The published 0.1.0 worker remains usable on classic pipes.
 
 ### Direct pipe commands
 

@@ -18,6 +18,7 @@ desktop:
 	/usr/bin/plutil -replace CFBundleShortVersionString -string "$$short_version" "$(DESKTOP_APP)/Contents/Info.plist"
 	/usr/bin/plutil -replace AIBoardReleaseVersion -string "$(APP_VERSION)" "$(DESKTOP_APP)/Contents/Info.plist"
 	cp desktop/install.py "$(DESKTOP_APP)/Contents/Resources/install.py"
+	cp desktop/AppIcon.icns "$(DESKTOP_APP)/Contents/Resources/AppIcon.icns"
 	$(PYTHON) install.py "$(DESKTOP_APP)/Contents/Resources/ai-board.pyz"
 	codesign --force --sign - "$(DESKTOP_APP)"
 
