@@ -3,10 +3,26 @@ import SwiftUI
 
 @MainActor
 final class BoardModel: ObservableObject {
+    private static let taskPageSize = 50
+    private static let reportPageSize = 20
     let client = BoardClient()
     @Published private(set) var projects: [Project] = []
     @Published private(set) var project: Project?
-    @Published var pipeId: String?
+    @Published var pipeId: String? {
+        didSet {
+            if oldValue != pipeId { taskFilter = .all }
+        }
+    }
+    @Published var taskFilter = TaskFilter.all {
+        didSet {
+            taskLimit = Self.taskPageSize
+            expandedTask = nil
+            reportLimit = Self.reportPageSize
+        }
+    }
+    @Published private(set) var expandedTask: Int?
+    @Published private var taskLimit = taskPageSize
+    @Published private var reportLimit = reportPageSize
     @Published private(set) var snapshot: ProjectSnapshot?
     @Published private(set) var catalogError: String?
     @Published private(set) var refreshError: String?
@@ -14,6 +30,12 @@ final class BoardModel: ObservableObject {
 
     var pipe: ProjectPipe? { snapshot?.pipes.first { $0.id == pipeId } }
     var detail: PipeDetail? { snapshot?.detail.flatMap { $0.id == pipeId ? $0 : nil } }
+    var selection: BoardSelection? {
+        project.map {
+            BoardSelection(project: $0.id, pipe: pipeId, filter: taskFilter, taskLimit: taskLimit,
+                           expandedTask: expandedTask, reportLimit: reportLimit)
+        }
+    }
 
     func loadProjects() async {
         loadingProjects = true
@@ -45,25 +67,27 @@ final class BoardModel: ObservableObject {
     }
 
     func refresh() async {
-        guard let project else { return }
-        let selection = pipeId
-        let cachedDetail = detail
-        let cachedRevision = cachedDetail == nil ? nil : snapshot?.detailRevision
-        var args = ["list", "--project", project.id]
-        if let selection { args += ["--selected", selection] }
-        if let cachedRevision { args += ["--known-detail", cachedRevision] }
+        guard let selection else { return }
         do {
-            var result = try await client.read(ProjectSnapshot.self, args)
-            guard !Task.isCancelled, self.project?.id == project.id, pipeId == selection else { return }
-            if result.detailRevision == cachedRevision, result.detail == nil { result.detail = cachedDetail }
+            let result = try await client.snapshot(selection)
+            guard !Task.isCancelled, self.selection == selection else { return }
             if snapshot != result { snapshot = result }
-            if selection == nil || pipe == nil { pipeId = result.pipes.first?.id }
-            refreshError = nil
+            if pipe == nil, pipeId != result.pipes.first?.id { pipeId = result.pipes.first?.id }
+            if refreshError != nil { refreshError = nil }
         } catch {
-            guard !Task.isCancelled, self.project?.id == project.id, pipeId == selection else { return }
-            refreshError = error.localizedDescription
+            guard !Task.isCancelled, self.selection == selection else { return }
+            if refreshError != error.localizedDescription { refreshError = error.localizedDescription }
         }
     }
+
+    func toggleTask(_ id: Int) {
+        expandedTask = expandedTask == id ? nil : id
+        reportLimit = Self.reportPageSize
+    }
+
+    func showMoreTasks() { taskLimit += Self.taskPageSize }
+
+    func showEarlierReports() { reportLimit += Self.reportPageSize }
 
     func create(_ name: String, in project: Project) async throws {
         let created = try await client.read(CreatedPipe.self, ["create", "--", project.id, name])
@@ -99,11 +123,11 @@ final class BoardModel: ObservableObject {
 @MainActor
 struct BoardView: View {
     @StateObject private var model = BoardModel()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var choosingProject = false
     @State private var showingSettings = false
     @State private var attaching = false
     @State private var form: BoardForm?
-    @State private var taskFilter: TaskFilter = .all
     @State private var copyLabel: String?
     @State private var actionError: String?
 
@@ -147,22 +171,21 @@ struct BoardView: View {
             }
         }
         .task { await model.loadProjects() }
-        .task(id: RefreshSelection(project: model.project?.id, pipe: model.pipeId)) {
-            guard model.project != nil else { return }
+        .task(id: RefreshSelection(selection: model.selection, visible: scenePhase != .background)) {
+            guard model.selection != nil, scenePhase != .background else { return }
             while !Task.isCancelled {
                 await model.refresh()
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
-        .onChange(of: model.pipeId) { _ in taskFilter = .all }
         .sheet(item: $form) { form in
             EditorSheet(form: form) { title, body, ready in
                 switch form {
                 case .pipe(let project): try await model.create(title, in: project)
                 case .task(let pipe):
                     try await model.addTask(title, body: body, ready: ready, to: pipe)
-                    taskFilter = .all
-                case .draft(let pipe, let task):
+                    model.taskFilter = .all
+                case .draft(let pipe, let task, _):
                     try await model.editDraft(task, title: title, body: body, in: pipe)
                 }
             }
@@ -333,10 +356,9 @@ struct BoardView: View {
     }
 
     private func tasksColumn(_ pipe: ProjectPipe, detail: PipeDetail) -> some View {
-        let visible = detail.tasks.filter(taskFilter.includes)
-        let reports = Dictionary(grouping: detail.reports, by: \.taskId)
-        return PipeColumn(title: "Tasks", empty: visible.isEmpty, emptyLabel: taskFilter.emptyLabel) {
-            Picker("Filter tasks", selection: $taskFilter) {
+        PipeColumn(title: "Tasks", empty: detail.tasks.isEmpty && detail.filter == model.taskFilter,
+                   emptyLabel: model.taskFilter.emptyLabel) {
+            Picker("Filter tasks", selection: $model.taskFilter) {
                 Text("All").tag(TaskFilter.all)
                 Text("Drafts \(pipe.drafts)").tag(TaskFilter.drafts)
                 Text("To Do \(pipe.queued)").tag(TaskFilter.ready)
@@ -345,16 +367,32 @@ struct BoardView: View {
             .pickerStyle(.segmented)
             .padding([.horizontal, .bottom], 12)
         } content: {
-            ForEach(visible) { task in
-                taskCard(task, in: pipe, members: detail.members, reports: reports[task.id] ?? [])
+            if detail.filter != model.taskFilter {
+                ProgressView().controlSize(.small)
+            } else {
+                ForEach(detail.tasks) { task in
+                    taskCard(task, in: pipe, members: detail.members, content: detail.expanded)
+                }
+                if detail.hasMoreTasks {
+                    Button("Show More Tasks") { model.showMoreTasks() }.controlSize(.small)
+                }
             }
         }
     }
 
-    private func taskCard(_ task: PipeTask, in pipe: ProjectPipe, members: [PipeMember], reports: [PipeReport]) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+    private func taskCard(_ task: PipeTask, in pipe: ProjectPipe, members: [PipeMember], content: TaskContent?) -> some View {
+        let expanded = model.expandedTask == task.id
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline) {
-                Text(task.title).font(.callout.weight(.semibold))
+                Button {
+                    model.toggleTask(task.id)
+                } label: {
+                    Label(task.title, systemImage: expanded ? "chevron.down" : "chevron.right")
+                        .font(.callout.weight(.semibold))
+                        .multilineTextAlignment(.leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 Spacer()
                 statusMenu(task, in: pipe, members: members)
             }
@@ -363,6 +401,9 @@ struct BoardView: View {
                 if let created = task.createdAt {
                     Text("Created \(created.formatted(date: .abbreviated, time: .shortened))")
                 }
+                if task.reportCount > 0 {
+                    Text("Reports (\(task.reportCount))")
+                }
             }
             .font(.caption).foregroundStyle(.secondary)
             if let author = task.createdBy {
@@ -370,29 +411,55 @@ struct BoardView: View {
             }
             Text("Agent  \(task.agentLabel)")
                 .font(.caption).textSelection(.enabled)
-            if !task.body.isEmpty {
-                Text(task.body).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
             if task.status == "draft" {
-                Button("Edit Draft") { form = .draft(pipe, task) }.controlSize(.small)
+                Button("Edit Draft") { openDraft(task, in: pipe) }.controlSize(.small)
             }
-            if !reports.isEmpty {
-                DisclosureGroup("Reports (\(reports.count))") {
-                    ForEach(reports) { report in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(report.statusLine).font(.caption).foregroundStyle(.secondary)
-                            Text(report.body).font(.callout).textSelection(.enabled)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 5)
-                    }
+            if expanded {
+                if let content, content.id == task.id {
+                    taskContent(content)
+                } else {
+                    ProgressView().controlSize(.small)
                 }
-                .padding(.top, 3)
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private func taskContent(_ content: TaskContent) -> some View {
+        if !content.body.isEmpty { BoardMarkdown(content.body).equatable() }
+        if !content.reports.isEmpty {
+            Divider()
+            Text("Reports").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if content.hasEarlierReports {
+                Button("Show Earlier Reports") { model.showEarlierReports() }.controlSize(.small)
+            }
+            ForEach(content.reports) { report in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(report.statusLine).font(.caption).foregroundStyle(.secondary)
+                    BoardMarkdown(report.body).equatable()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 5)
+            }
+        }
+        if content.body.isEmpty && content.reports.isEmpty {
+            Text("No instructions yet").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private func openDraft(_ task: PipeTask, in pipe: ProjectPipe) {
+        Task {
+            do {
+                let body = try await model.client.taskBody(task.id, in: pipe.id)
+                guard model.pipeId == pipe.id else { return }
+                form = .draft(pipe, task, body)
+            } catch {
+                actionError = error.localizedDescription
+            }
+        }
     }
 
     private func statusMenu(_ task: PipeTask, in pipe: ProjectPipe, members: [PipeMember]) -> some View {
@@ -458,29 +525,9 @@ enum TaskStatus: String, CaseIterable {
     }
 }
 
-private enum TaskFilter: Hashable {
-    case all, drafts, ready
-
-    func includes(_ task: PipeTask) -> Bool {
-        switch self {
-        case .all: return true
-        case .drafts: return task.status == "draft"
-        case .ready: return task.status == "queued"
-        }
-    }
-
-    var emptyLabel: String {
-        switch self {
-        case .all: return "No tasks yet"
-        case .drafts: return "No drafts"
-        case .ready: return "No tasks ready for work"
-        }
-    }
-}
-
 private struct RefreshSelection: Equatable {
-    let project: String?
-    let pipe: String?
+    let selection: BoardSelection?
+    let visible: Bool
 }
 
 private struct ProjectPicker: View {
@@ -615,13 +662,13 @@ private struct AgentConnectionSheet: View {
 private enum BoardForm: Identifiable {
     case pipe(Project)
     case task(ProjectPipe)
-    case draft(ProjectPipe, PipeTask)
+    case draft(ProjectPipe, PipeTask, String)
 
     var id: String {
         switch self {
         case .pipe(let project): return "project-" + project.id
         case .task(let pipe): return "pipe-" + pipe.id
-        case .draft(_, let task): return "draft-\(task.id)"
+        case .draft(_, let task, _): return "draft-\(task.id)"
         }
     }
 
@@ -686,9 +733,9 @@ private struct EditorSheet: View {
         .padding(18)
         .frame(width: 395)
         .onAppear {
-            if case .draft(_, let task) = form {
+            if case .draft(_, let task, let body) = form {
                 title = task.title
-                details = task.body
+                details = body
             }
             titleFocused = true
         }

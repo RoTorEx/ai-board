@@ -1,4 +1,5 @@
 PYTHON ?= python3
+SWIFTC ?= swiftc
 DIST_DIR ?= $(HOME)/construction_side/ai-board/dist
 DESKTOP_APP ?= .build/AI Board.app
 DESKTOP_INSTALL_DIR ?= /Applications
@@ -12,7 +13,7 @@ check:
 
 desktop:
 	mkdir -p "$(DESKTOP_APP)/Contents/MacOS" "$(DESKTOP_APP)/Contents/Resources"
-	swiftc -O -target "$(MACOS_TARGET)" desktop/*.swift -o "$(DESKTOP_APP)/Contents/MacOS/AI Board"
+	$(SWIFTC) -O -target "$(MACOS_TARGET)" desktop/*.swift -lsqlite3 -o "$(DESKTOP_APP)/Contents/MacOS/AI Board"
 	cp desktop/Info.plist "$(DESKTOP_APP)/Contents/Info.plist"
 	@version="$(APP_VERSION)"; short_version="$${version%%+*}"; short_version="$${short_version%%-*}"; \
 	/usr/bin/plutil -replace CFBundleShortVersionString -string "$$short_version" "$(DESKTOP_APP)/Contents/Info.plist"

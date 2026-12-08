@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Read board snapshots through a persistent native SQLite connection.
+- Load task and report history on demand and render their Markdown in the desktop app.
+
 ## [0.1.1] - 2026-12-08
 
 - Connect multiple named agent sessions to one pipe and show the session that took each task.

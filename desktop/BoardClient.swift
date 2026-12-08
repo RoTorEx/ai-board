@@ -14,7 +14,7 @@ struct ProjectCatalog: Decodable {
     let hopError: String?
 }
 
-struct ProjectPipe: Decodable, Identifiable, Equatable {
+struct ProjectPipe: Identifiable, Equatable {
     let id: String
     let name: String
     let drafts: Int
@@ -35,15 +35,15 @@ struct ProjectPipe: Decodable, Identifiable, Equatable {
     var hasAttention: Bool { blocked > 0 || (queued > 0 && running == 0 && !waiting) }
 }
 
-struct PipeTask: Decodable, Identifiable, Equatable {
+struct PipeTask: Identifiable, Equatable {
     let id: Int
     let title: String
-    let body: String
     let status: String
     let attempt: Int
     let createdAt: Date?
     let createdBy: String?
     let agent: String?
+    let reportCount: Int
 
     var statusLabel: String {
         switch status {
@@ -66,16 +66,15 @@ struct PipeTask: Decodable, Identifiable, Equatable {
     }
 }
 
-struct PipeMember: Decodable, Identifiable, Equatable {
+struct PipeMember: Identifiable, Equatable {
     let id: String
     let label: String
     let busy: Bool
 }
 
-struct PipeReport: Decodable, Identifiable, Equatable {
+struct PipeReport: Identifiable, Equatable {
     let id: Int
     let taskId: Int
-    let title: String
     let body: String
     let kind: String
     let attempt: Int
@@ -88,18 +87,49 @@ struct PipeReport: Decodable, Identifiable, Equatable {
     }
 }
 
-struct PipeDetail: Decodable, Equatable {
-    let id: String
-    let worker: String
-    let tasks: [PipeTask]
-    let reports: [PipeReport]
-    let members: [PipeMember]
+enum TaskFilter: String, Hashable {
+    case all, drafts = "draft", ready = "queued"
+
+    var status: String? { self == .all ? nil : rawValue }
+
+    var emptyLabel: String {
+        switch self {
+        case .all: return "No tasks yet"
+        case .drafts: return "No drafts"
+        case .ready: return "No tasks ready for work"
+        }
+    }
 }
 
-struct ProjectSnapshot: Decodable, Equatable {
+struct BoardSelection: Equatable {
+    let project: String
+    let pipe: String?
+    let filter: TaskFilter
+    let taskLimit: Int
+    let expandedTask: Int?
+    let reportLimit: Int
+}
+
+struct TaskContent: Equatable {
+    let id: Int
+    let body: String
+    let reports: [PipeReport]
+    let hasEarlierReports: Bool
+}
+
+struct PipeDetail: Equatable {
+    let id: String
+    let worker: String
+    let filter: TaskFilter
+    let tasks: [PipeTask]
+    let hasMoreTasks: Bool
+    let members: [PipeMember]
+    let expanded: TaskContent?
+}
+
+struct ProjectSnapshot: Equatable {
     let pipes: [ProjectPipe]
-    let detailRevision: String?
-    var detail: PipeDetail?
+    let detail: PipeDetail?
 }
 
 struct CreatedPipe: Decodable {
@@ -115,6 +145,7 @@ actor BoardClient {
     private let python = URL(fileURLWithPath: "/usr/bin/python3")
     private let cli = Bundle.main.url(forResource: "ai-board", withExtension: "pyz")
     private let db: String
+    private var database: BoardReader?
 
     init() {
         let args = CommandLine.arguments
@@ -122,6 +153,22 @@ actor BoardClient {
         let path = override ?? ProcessInfo.processInfo.environment["AI_BOARD_PIPE_DB"]
             ?? "~/.local/state/ai-board/pipes.db"
         db = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path
+    }
+
+    private func reader() throws -> BoardReader {
+        let identity = try BoardReader.fileIdentity(at: db)
+        if let database, database.identity == identity { return database }
+        let reader = try BoardReader(path: db, identity: identity)
+        database = reader
+        return reader
+    }
+
+    func snapshot(_ selection: BoardSelection) throws -> ProjectSnapshot {
+        try reader().snapshot(selection)
+    }
+
+    func taskBody(_ id: Int, in pipe: String) throws -> String {
+        try reader().taskBody(id, in: pipe)
     }
 
     func run(_ args: [String], input: String? = nil) throws -> Data {
@@ -160,16 +207,6 @@ actor BoardClient {
     func read<T: Decodable>(_ type: T.Type, _ args: [String]) throws -> T {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let raw = try container.decode(String.self)
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            guard let date = formatter.date(from: raw) else {
-                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid report timestamp.")
-            }
-            return date
-        }
         return try decoder.decode(type, from: run(args))
     }
 
