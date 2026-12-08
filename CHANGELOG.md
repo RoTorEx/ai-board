@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-08
+
 - Read board snapshots through a persistent native SQLite connection.
 - Load task and report history on demand and render their Markdown in the desktop app.
 - Document pipe setup and direct session assignment, with a benchmark-backed Markdown brief template.
