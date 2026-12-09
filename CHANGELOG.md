@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 - Highlight `Waiting for Review` and `Blocked` tasks across all projects with a global Needs Attention sidebar switcher, Dock badge, local notifications, and live project activity counts in the project picker.
 - Add a complete review feedback loop (`request-changes`) that appends Markdown review notes to the task brief and returns it to `To Do` or directly reassigns an idle agent.
 - Wake waiting workers (`take --wait` / `claim --wait`) immediately when a task is directly assigned to them, and upgrade exact `--for-review` report replays from `done` to `waiting_review`.
