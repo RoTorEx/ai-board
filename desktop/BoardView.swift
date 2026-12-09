@@ -8,6 +8,18 @@ private enum BoardPreferences {
     private static let lastPipesKey = "aiboard.lastPipes"
     private static let lastVendorKey = "aiboard.lastVendor"
     private static let defaultReadyKey = "aiboard.defaultTaskReady"
+    private static let selectedDatabaseKey = "aiboard.selectedDatabase"
+    private static let customDatabasesKey = "aiboard.customDatabases"
+
+    static var selectedDatabase: String? {
+        get { defaults.string(forKey: selectedDatabaseKey) }
+        set { defaults.set(newValue, forKey: selectedDatabaseKey) }
+    }
+
+    static var customDatabases: [String] {
+        get { defaults.stringArray(forKey: customDatabasesKey) ?? [] }
+        set { defaults.set(newValue, forKey: customDatabasesKey) }
+    }
 
     static var lastProject: String? {
         get { defaults.string(forKey: lastProjectKey) }
@@ -74,7 +86,11 @@ private final class BoardNotifier {
 final class BoardModel: ObservableObject {
     private static let taskPageSize = 50
     private static let reportPageSize = 20
-    let client = BoardClient()
+    let client: BoardClient
+    private let hasExplicitDatabaseOverride: Bool
+    @Published private(set) var databasePath: String
+    @Published private(set) var databases: [DiscoveredDatabase] = []
+    @Published private(set) var cliStatus: CLIInstallation?
     @Published private(set) var projects: [Project] = []
     @Published private(set) var project: Project?
     @Published var pipeId: String? {
@@ -110,6 +126,32 @@ final class BoardModel: ObservableObject {
     @Published private(set) var refreshError: String?
     @Published private(set) var loadingProjects = true
 
+    init() {
+        let explicit = BoardEnvironment.explicitDatabaseOverride()
+        hasExplicitDatabaseOverride = explicit != nil
+        let defaultPath = BoardEnvironment.defaultDatabasePath()
+        let saved = BoardPreferences.selectedDatabase.map(BoardEnvironment.standardized)
+        let chosen: String
+        if let explicit {
+            chosen = explicit
+        } else if let saved, saved == defaultPath || FileManager.default.fileExists(atPath: saved) {
+            chosen = saved
+        } else {
+            chosen = defaultPath
+        }
+        databasePath = chosen
+        client = BoardClient(initialDatabase: chosen)
+    }
+
+    var activeDatabase: DiscoveredDatabase? {
+        databases.first { $0.path == databasePath }
+    }
+
+    var preferredCLIForPrompts: String? {
+        guard let cliStatus, cliStatus.isCurrent else { return nil }
+        return cliStatus.installedPath
+    }
+
     var pipe: ProjectPipe? { snapshot?.pipes.first { $0.id == pipeId } }
     var detail: PipeDetail? { snapshot?.detail.flatMap { $0.id == pipeId ? $0 : nil } }
     var selection: BoardSelection? {
@@ -141,6 +183,44 @@ final class BoardModel: ObservableObject {
         } catch {
             catalogError = error.localizedDescription
         }
+        await refreshEnvironment()
+    }
+
+    func refreshEnvironment() async {
+        let currentProjects = projects
+        let custom = BoardPreferences.customDatabases
+        let foundDBs = await client.discoverDatabases(projects: currentProjects, savedCustom: custom)
+        let cli = await client.discoverCLI()
+        databases = foundDBs
+        cliStatus = cli
+    }
+
+    func selectDatabase(_ path: String, rememberCustom: Bool = false) async {
+        let normalized = BoardEnvironment.standardized(path)
+        if rememberCustom {
+            var list = BoardPreferences.customDatabases
+            if !list.contains(normalized) {
+                list.append(normalized)
+                BoardPreferences.customDatabases = list
+            }
+        }
+        if !hasExplicitDatabaseOverride {
+            BoardPreferences.selectedDatabase = normalized
+        }
+        await client.selectDatabase(normalized)
+        databasePath = normalized
+        snapshot = nil
+        pipeId = nil
+        expandedTask = nil
+        refreshError = nil
+        await loadProjects()
+        await refresh()
+    }
+
+    func installCLI(toToolbelt: Bool) async throws -> String {
+        let installed = try await client.installCLI(toToolbelt: toToolbelt)
+        await refreshEnvironment()
+        return installed
     }
 
     func select(_ project: Project, preferredPipe: String? = nil) {
@@ -264,6 +344,7 @@ struct BoardView: View {
     @StateObject private var model = BoardModel()
     @Environment(\.scenePhase) private var scenePhase
     @State private var choosingProject = false
+    @State private var choosingDatabase = false
     @State private var showingSettings = false
     @State private var connectionMode: ConnectionMode?
     @State private var form: BoardForm?
@@ -334,7 +415,9 @@ struct BoardView: View {
                 if let project = model.project {
                     Menu {
                         Button("Copy Orchestrator Prompt (Quick)") {
-                            copy(model.client.coordinatorPrompt(project.id), label: "Orchestrator prompt copied")
+                            copy(model.client.coordinatorPrompt(project.id, databasePath: model.databasePath,
+                                                                preferredCLI: model.preferredCLIForPrompts),
+                                 label: "Orchestrator prompt copied")
                         }
                         Button("Configure Orchestrator Session…") {
                             connectionMode = .orchestrator(project)
@@ -342,7 +425,9 @@ struct BoardView: View {
                     } label: {
                         Label("Orchestrator", systemImage: "person.2")
                     } primaryAction: {
-                        copy(model.client.coordinatorPrompt(project.id), label: "Orchestrator prompt copied")
+                        copy(model.client.coordinatorPrompt(project.id, databasePath: model.databasePath,
+                                                            preferredCLI: model.preferredCLIForPrompts),
+                             label: "Orchestrator prompt copied")
                     }
                     .help("Click to copy orchestrator prompt, or open menu to specify session details")
                 }
@@ -357,7 +442,7 @@ struct BoardView: View {
             BoardNotifier.shared.prepare()
             await model.loadProjects()
         }
-        .task(id: RefreshSelection(selection: model.selection, visible: scenePhase != .background)) {
+        .task(id: RefreshSelection(database: model.databasePath, selection: model.selection, visible: scenePhase != .background)) {
             guard model.selection != nil, scenePhase != .background else { return }
             while !Task.isCancelled {
                 await model.refresh()
@@ -387,11 +472,13 @@ struct BoardView: View {
             AgentConnectionSheet(mode: mode) { vendor, name, sessionID in
                 switch mode {
                 case .worker(let project, let worker):
-                    copy(model.client.workerPrompt(worker, project: project, vendor: vendor, name: name,
-                                                   sessionID: sessionID), label: "Agent prompt copied")
+                    copy(model.client.workerPrompt(worker, project: project, databasePath: model.databasePath,
+                                                   preferredCLI: model.preferredCLIForPrompts, vendor: vendor,
+                                                   name: name, sessionID: sessionID), label: "Agent prompt copied")
                 case .orchestrator(let project):
-                    copy(model.client.coordinatorPrompt(project.id, vendor: vendor, name: name,
-                                                        sessionID: sessionID), label: "Orchestrator prompt copied")
+                    copy(model.client.coordinatorPrompt(project.id, databasePath: model.databasePath,
+                                                        preferredCLI: model.preferredCLIForPrompts, vendor: vendor,
+                                                        name: name, sessionID: sessionID), label: "Orchestrator prompt copied")
                 }
             }
         }
@@ -471,14 +558,62 @@ struct BoardView: View {
             .listStyle(.sidebar)
             Divider()
             Button {
+                choosingDatabase.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "cylinder.split.1x2").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(model.activeDatabase.map { "\($0.source) · \($0.label)" }
+                             ?? URL(fileURLWithPath: model.databasePath).lastPathComponent)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        Text(model.databases.count > 1 ? "\(model.databases.count) boards found" : "Active database")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $choosingDatabase, arrowEdge: .trailing) {
+                DatabaseSwitcherView(
+                    databases: model.databases,
+                    currentPath: model.databasePath,
+                    select: { path in
+                        choosingDatabase = false
+                        Task { await model.selectDatabase(path) }
+                    },
+                    rescan: { Task { await model.refreshEnvironment() } },
+                    chooseFile: {
+                        choosingDatabase = false
+                        openDatabasePicker()
+                    }
+                )
+                .padding(12)
+                .frame(width: 340)
+                .task { await model.refreshEnvironment() }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            Divider()
+            Button {
                 showingSettings.toggle()
             } label: {
-                Label("Settings", systemImage: "gearshape")
+                HStack {
+                    Label("Settings", systemImage: "gearshape")
+                    Spacer()
+                    if let cli = model.cliStatus, !cli.isCurrent {
+                        Circle().fill(.orange).frame(width: 6, height: 6)
+                            .help("CLI needs install or update")
+                    }
+                }
             }
             .buttonStyle(.borderless)
             .keyboardShortcut(",", modifiers: .command)
             .popover(isPresented: $showingSettings, arrowEdge: .trailing) {
-                BoardSettings(updater: .shared)
+                BoardSettings(updater: .shared, model: model)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
@@ -614,7 +749,8 @@ struct BoardView: View {
     }
 
     private func pipeHeader(_ pipe: ProjectPipe, detail: PipeDetail, project: Project) -> some View {
-        let prompt = model.client.workerPrompt(detail.worker, project: project)
+        let prompt = model.client.workerPrompt(detail.worker, project: project, databasePath: model.databasePath,
+                                               preferredCLI: model.preferredCLIForPrompts)
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(pipe.name).font(.title2.weight(.semibold))
@@ -1137,6 +1273,19 @@ struct BoardView: View {
         showToast(label)
     }
 
+    private func openDatabasePicker() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose AI Board Database"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        panel.directoryURL = URL(fileURLWithPath: model.databasePath).deletingLastPathComponent()
+        if panel.runModal() == .OK, let url = panel.url {
+            Task { await model.selectDatabase(url.path, rememberCustom: true) }
+        }
+    }
+
     private func showToast(_ label: String) {
         toastMessage = label
         Task {
@@ -1169,6 +1318,7 @@ enum TaskStatus: String, CaseIterable {
 }
 
 private struct RefreshSelection: Equatable {
+    let database: String
     let selection: BoardSelection?
     let visible: Bool
 }

@@ -67,6 +67,13 @@ struct BoardReaderChecks {
         precondition(legacy?.tasks.first?.title == "Legacy")
         precondition(legacy?.tasks.first?.agent == nil && legacy?.tasks.first?.createdAt == nil)
         precondition(legacy?.expanded?.body == "Original brief")
+
+        let probe = BoardReader.probeDatabase(at: path)
+        precondition(probe == DatabaseProbe(pipes: 1, tasks: 3, attention: 1))
+        precondition(BoardReader.probeDatabase(at: path + ".missing") == nil)
+        let discovered = BoardEnvironment.discoverDatabases(projects: [], currentDB: path, savedCustom: [legacyPath])
+        precondition(discovered.contains { $0.path == BoardEnvironment.standardized(path) && $0.tasks == 3 })
+        precondition(discovered.contains { $0.path == BoardEnvironment.standardized(legacyPath) && $0.pipes == 1 })
     }
 
     private static func open(_ path: String) throws -> BoardReader {

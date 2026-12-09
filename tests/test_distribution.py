@@ -64,3 +64,36 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual(run([public, "-V"]).stdout.strip(), f"ai-board {__version__}")
             self.assertEqual((custom / "settings").read_text(), "preserved")
             self.assertFalse((home / "unused.db").exists())
+
+    def test_active_home_default_databases_and_install_cli_from_zipapp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            env = dict(os.environ, HOME=directory)
+            for key in ("AI_BOARD_HOME", "AI_BOARD_INSTALL_DIR", "AI_BOARD_DB", "AI_BOARD_PIPE_DB", "AI_BOARD_TASKS_DB"):
+                env.pop(key, None)
+
+            pyz = home / "ai-board.pyz"
+            subprocess.run([sys.executable, ROOT / "install.py", str(pyz)], cwd=home, env=env, check=True,
+                           capture_output=True, text=True)
+
+            # Without a Toolbelt install, public default is ~/.ai-board/tasks.db and ~/.ai-board/board.db.
+            subprocess.run([sys.executable, str(pyz), "pipe", "create", "personal/sample", "Main"],
+                           cwd=home, env=env, check=True, capture_output=True, text=True)
+            self.assertTrue((home / ".ai-board/tasks.db").is_file())
+            self.assertFalse((home / ".local/state/ai-board").exists())
+
+            # Installing the packaged zipapp into Toolbelt switches the active home to ~/.toolbelt/ai-board.
+            result = subprocess.run([sys.executable, str(pyz), "install-cli", "--toolbelt"],
+                                    cwd=home, env=env, check=True, capture_output=True, text=True)
+            toolbelt_bin = home / ".toolbelt/ai-board/bin/ai-board"
+            self.assertEqual(Path(result.stdout.strip()).resolve(), toolbelt_bin.resolve())
+            self.assertTrue((home / ".toolbelt/ai-board/.ai-board-install").is_file())
+            self.assertTrue((home / ".local/bin/ai-board").is_file())
+
+            subprocess.run([str(toolbelt_bin), "pipe", "create", "personal/sample", "Toolbelt"],
+                           cwd=home, env=env, check=True, capture_output=True, text=True)
+            self.assertTrue((home / ".toolbelt/ai-board/tasks.db").is_file())
+
+            subprocess.run([str(toolbelt_bin), "add", "Tactical check"],
+                           cwd=home, env=env, check=True, capture_output=True, text=True)
+            self.assertTrue((home / ".toolbelt/ai-board/board.db").is_file())

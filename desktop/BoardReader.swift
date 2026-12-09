@@ -25,6 +25,35 @@ final class BoardReader {
         return formatter
     }()
 
+    static func probeDatabase(at path: String) -> DatabaseProbe? {
+        var metadata = stat()
+        guard lstat(path, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG else { return nil }
+        let url = URL(fileURLWithPath: path)
+        guard let parent = realpath(url.deletingLastPathComponent().path, nil) else { return nil }
+        defer { free(parent) }
+        let resolved = String(cString: parent) + "/" + url.lastPathComponent
+        var connection: OpaquePointer?
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW
+        guard sqlite3_open_v2(resolved, &connection, flags, nil) == SQLITE_OK, let connection else {
+            if let connection { sqlite3_close(connection) }
+            return nil
+        }
+        defer { sqlite3_close(connection) }
+        sqlite3_busy_timeout(connection, 500)
+        func scalarInt(_ sql: String) -> Int? {
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
+            defer { sqlite3_finalize(stmt) }
+            return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int64(stmt, 0)) : nil
+        }
+        guard scalarInt("PRAGMA application_id") == 0x4149_5045,
+              scalarInt("PRAGMA user_version") == 1 else { return nil }
+        let pipes = scalarInt("SELECT COUNT(*) FROM pipes") ?? 0
+        let tasks = scalarInt("SELECT COUNT(*) FROM pipe_tasks") ?? 0
+        let attention = scalarInt("SELECT COUNT(*) FROM pipe_tasks WHERE status IN ('blocked','waiting_review')") ?? 0
+        return DatabaseProbe(pipes: pipes, tasks: tasks, attention: attention)
+    }
+
     static func fileIdentity(at path: String) throws -> FileIdentity {
         var metadata = stat()
         guard lstat(path, &metadata) == 0 else {

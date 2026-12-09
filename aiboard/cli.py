@@ -12,7 +12,7 @@ from pathlib import Path
 from . import __version__, agent_cli, distribution, exports, pipe_cli, pipes, store, views
 
 
-COMMANDS = {"list", "business", "show", "next", "log", "render", "add", "set", "done", "archive", "export", "version", "update", "pipe", "agent"}
+COMMANDS = {"list", "business", "show", "next", "log", "render", "add", "set", "done", "archive", "export", "version", "update", "install-cli", "pipe", "agent"}
 
 
 def scope_options(parser):
@@ -68,6 +68,10 @@ def parser():
     destination = updater.add_mutually_exclusive_group()
     destination.add_argument("--dir", type=Path, help="installation root")
     destination.add_argument("--toolbelt", action="store_true", help="select the personal Toolbelt home")
+    installer = commands.add_parser("install-cli", help="install this packaged CLI into the selected home")
+    install_dest = installer.add_mutually_exclusive_group()
+    install_dest.add_argument("--dir", type=Path, help="installation root")
+    install_dest.add_argument("--toolbelt", action="store_true", help="select the personal Toolbelt home")
     scope_options(commands.add_parser("list", help="focus, project features or business initiatives"))
     business = commands.add_parser("business", help="portfolio of business initiatives")
     business.add_argument("--project")
@@ -117,9 +121,10 @@ def arguments(argv):
         rest = ["list", "--project", rest[0], *rest[1:]]
     args = parser().parse_args(rest)
     if args.command in ("pipe", "agent"):
-        args.db = common.db or os.environ.get("AI_BOARD_PIPE_DB") or pipes.DEFAULT_DB
+        args.db = (common.db or os.environ.get("AI_BOARD_TASKS_DB")
+                   or os.environ.get("AI_BOARD_PIPE_DB") or pipes.default_db())
     else:
-        args.db = common.db or os.environ.get("AI_BOARD_DB") or store.DEFAULT_DB
+        args.db = common.db or os.environ.get("AI_BOARD_DB") or store.default_db()
     args.actor = common.actor or os.environ.get("AI_BOARD_ACTOR") or "user"
     args.verbose = common.verbose
     return args
@@ -211,6 +216,12 @@ def main(argv=None):
         if args.command == "update":
             root = Path.home() / ".toolbelt/ai-board" if args.toolbelt else args.dir or distribution.active_home()
             print(distribution.update(root))
+            return 0
+        if args.command == "install-cli":
+            use_toolbelt = args.toolbelt or (args.dir is None and distribution.active_home() == distribution.toolbelt_home())
+            root = distribution.toolbelt_home() if use_toolbelt else args.dir or distribution.public_home()
+            installed = distribution.install_zipapp_to(root, source_zipapp=sys.argv[0], create_launcher=use_toolbelt)
+            print(installed)
             return 0
         if args.command == "agent":
             print(agent_cli.run(args))

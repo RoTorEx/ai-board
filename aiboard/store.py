@@ -10,10 +10,16 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from . import distribution
+
 
 WARSAW = ZoneInfo("Europe/Warsaw")
-DEFAULT_DB = Path.home() / ".local/state/ai-board/board.db"
+DEFAULT_DB = Path.home() / ".ai-board/board.db"
 DEFAULT_OWNER = "user"
+
+
+def default_db():
+    return distribution.active_home() / "board.db"
 APPLICATION_ID = 0x41494244  # AIBD
 STATUSES = {
     "blocked": "🔴 Blocked", "to_agree": "🟣 To agree", "waiting": "🟠 Waiting",
@@ -90,7 +96,7 @@ def _version(db, application_id):
 
 
 def connect(path):
-    return connect_database(path, DEFAULT_DB.parent, APPLICATION_ID, SCHEMA)
+    return connect_database(path, default_db().parent, APPLICATION_ID, SCHEMA)
 
 
 def connect_database(path, private_directory, application_id, schema, *, initialize=True):

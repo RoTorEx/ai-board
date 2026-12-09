@@ -16,15 +16,76 @@ MARKER = ".ai-board-install"
 ASSET = "ai-board.pyz"
 
 
+def toolbelt_home():
+    return Path.home() / ".toolbelt/ai-board"
+
+
+def public_home():
+    return Path.home() / ".ai-board"
+
+
 def active_home():
     override = os.environ.get("AI_BOARD_HOME")
-    if override:
+    if override and override.strip():
         return Path(override).expanduser().resolve()
     exe = Path(sys.argv[0]).resolve()
     root = exe.parent.parent
-    if exe.parent.name == "bin" and (root == Path.home() / ".toolbelt/ai-board" or (root / MARKER).is_file()):
+    if exe.parent.name == "bin" and (root == toolbelt_home() or root == public_home() or (root / MARKER).is_file()):
         return root
-    return Path.home() / ".ai-board"
+    toolbelt = toolbelt_home()
+    if (toolbelt / MARKER).is_file() or (toolbelt / "bin/ai-board").is_file():
+        return toolbelt
+    return public_home()
+
+
+def active_cli():
+    home = active_home()
+    installed = home / "bin/ai-board"
+    if installed.is_file() and os.access(installed, os.X_OK):
+        return installed
+    return None
+
+
+def install_zipapp_to(root, *, source_zipapp, create_launcher=False):
+    import shlex
+    import zipfile
+    source_path = Path(source_zipapp).expanduser().resolve()
+    if not zipfile.is_zipfile(source_path):
+        raise ValueError("install-cli requires a packaged ai-board.pyz executable")
+    root = Path(root).expanduser().resolve()
+    target = root / "bin/ai-board"
+    launcher = Path.home() / ".local/bin/ai-board" if create_launcher else None
+    dispatch = "#!/bin/sh\nexec " + shlex.quote(str(target.absolute())) + ' "$@"\n'
+    if launcher is not None and (launcher.is_symlink() or
+            launcher.exists() and (not launcher.is_file() or launcher.read_bytes() != dispatch.encode())):
+        raise ValueError(f"Another command already owns {launcher}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
+        temporary = Path(out.name)
+    try:
+        temporary.write_bytes(source_path.read_bytes())
+        temporary.chmod(0o755)
+        os.replace(temporary, target)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    if not (root / MARKER).is_file():
+        record_repository(root, os.environ.get("AI_BOARD_RELEASE_REPO") or "RoTorEx/ai-board")
+    if launcher is not None and not launcher.exists():
+        launcher.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", dir=launcher.parent, delete=False) as out:
+            temporary = Path(out.name)
+            out.write(dispatch)
+        try:
+            temporary.chmod(0o755)
+            try:
+                os.link(temporary, launcher)
+            except FileExistsError:
+                if launcher.is_symlink() or launcher.read_bytes() != dispatch.encode():
+                    raise ValueError(f"Another command already owns {launcher}") from None
+        finally:
+            temporary.unlink()
+    return target
 
 
 def source_repository(source):

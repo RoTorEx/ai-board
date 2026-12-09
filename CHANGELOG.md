@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Store default databases directly inside the active runtime home (`~/.toolbelt/ai-board/tasks.db` and `board.db` on Toolbelt installs, or `~/.ai-board/tasks.db` and `board.db` by default) instead of `~/.local/state/ai-board/`.
+- Add multi-location database scanning and switching in the desktop app (Toolbelt, public home, legacy XDG, Hop project workspaces, and custom files).
+- Add agent CLI discovery, status display, and one-click CLI install/sync (`ai-board install-cli`) in desktop Settings, and prefer the synced installed CLI path in generated agent prompts.
+
 ## [0.2.0] - 2026-12-09
 
 - Highlight `Waiting for Review` and `Blocked` tasks across all projects with a global Needs Attention sidebar switcher, Dock badge, local notifications, and live project activity counts in the project picker.

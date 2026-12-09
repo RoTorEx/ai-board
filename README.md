@@ -13,7 +13,7 @@ make check
 make install-local
 ```
 
-The default executable is `~/.ai-board/bin/ai-board`. Use `python3 install.py --dir PATH` or `AI_BOARD_INSTALL_DIR` to choose another root. An explicit directory takes precedence. Use `python3 install.py --toolbelt` to install in Toolbelt and maintain a launcher under `~/.local/bin`. The SQLite board has its own data location.
+The default executable is `~/.ai-board/bin/ai-board`. Use `python3 install.py --dir PATH` or `AI_BOARD_INSTALL_DIR` to choose another root. An explicit directory takes precedence. Use `python3 install.py --toolbelt` to install in Toolbelt (`~/.toolbelt/ai-board`) and maintain a launcher under `~/.local/bin`. Databases live directly inside the active home (`tasks.db` for the desktop app and agent pipes; `board.db` for the terminal tactical board).
 
 `ai-board -V`, `--version` and `version` report the zipapp version. `ai-board update` follows a marked installation or the existing Toolbelt path. Override the destination with `AI_BOARD_HOME` or `update --dir PATH`. The installer records a GitHub origin when available. `AI_BOARD_RELEASE_REPO=OWNER/REPO` can select an explicit source. The updater expects `ai-board.pyz` and `ai-board.pyz.sha256` on a stable GitHub release and checks the downloaded version before replacement.
 
@@ -76,7 +76,7 @@ An explicit archive keeps the item and history. Bulk archive selects completed i
 
 Writes use SQLite WAL, a five-second busy timeout, foreign keys and serialized read-modify-write transactions. Each item mutation and its event commit together. After a successful write, each registered view is rendered from current committed state under the writer lock and replaced atomically. A reader sees one complete version of a file. If publication fails or the process stops between commit and refresh, restore access to the target directory and run `ai-board export refresh`. Replaying an item mutation can duplicate notes.
 
-The default database is `~/.local/state/ai-board/board.db`. Its directory is private (0700) and the DB and exports use 0600. Set `AI_BOARD_DB` or pass `--db PATH` for a different local database. The selected parent directory of an existing custom path keeps its permissions. A shared board requires each participating client to have filesystem access to that directory, including SQLite's WAL and SHM files. The application stores references to external issues and raw briefs. It makes no network requests.
+The default tactical database is `<active_home>/board.db` (`~/.toolbelt/ai-board/board.db` for a Toolbelt installation, or `~/.ai-board/board.db` by default). Its directory is private (0700) and the DB and exports use 0600. Set `AI_BOARD_DB` or pass `--db PATH` for a different local database. The selected parent directory of an existing custom path keeps its permissions. A shared board requires each participating client to have filesystem access to that directory, including SQLite's WAL and SHM files. The application stores references to external issues and raw briefs. It makes no network requests.
 
 On macOS, Gemini CLI 0.71.1 with Seatbelt enabled needs the board directory in its sandbox settings to open the default database. In a profile that uses the object form of `tools.sandbox`, keep `enabled` set to `true` and add the absolute board directory to `allowedPaths`. Start Gemini using that profile. Passing `--sandbox` on this version overrides the settings object. For a project-local board, pass `--db` with a path inside the writable workspace.
 
@@ -112,7 +112,7 @@ A pipe can hold several named agent sessions, each with its own in-progress task
 
 **Waiting for work** means a CLI process has registered a bounded wait. A queued task with **Needs a nudge** can be collected the next time the agent checks its track. **Task claimed** describes the recorded claim. A worker can explicitly recover its running task after a restart. After checking the effects of the prior attempt, an orchestrator can requeue it. A delayed report or retry for an older attempt cannot change the new one.
 
-Pipes use `~/.local/state/ai-board/pipes.db`. Use `AI_BOARD_PIPE_DB` or `--db` to choose another file. For a test window, run `open -na ".build/AI Board.app" --args --db /absolute/path/to/test-pipes.db`. Every session in the pilot needs write access to that database and its SQLite sidecars.
+The desktop app and agent CLI store pipe tasks and reports in `<active_home>/tasks.db` (`~/.toolbelt/ai-board/tasks.db` when Toolbelt is installed, or `~/.ai-board/tasks.db` by default). Use `AI_BOARD_TASKS_DB` (or `AI_BOARD_PIPE_DB`), `AI_BOARD_HOME`, or `--db` to choose another file. The app scans Toolbelt, `~/.ai-board`, legacy locations, Hop project workspaces (`.ai-board/tasks.db`, `tasks.db`), and custom paths so you can switch databases from the sidebar footer or **Settings**, and **Settings** also shows the active agent CLI status with a one-click **Install / Sync CLI** action. For a test window, run `open -na ".build/AI Board.app" --args --db /absolute/path/to/test-tasks.db`. Every session in the workflow needs write access to that database and its SQLite sidecars.
 
 The database stores each pipe with its Hop project key, each task and session with its pipe, and every report with its task ID and attempt. The project checkout location comes from Hop.
 

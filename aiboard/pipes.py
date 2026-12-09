@@ -10,11 +10,16 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import distribution
 from .store import clean, connect_database, transaction, utcstamp
 
 
-DEFAULT_DB = Path.home() / ".local/state/ai-board/pipes.db"
+DEFAULT_DB = Path.home() / ".ai-board/tasks.db"
 DEFAULT_HOP = Path.home() / ".toolbelt/hop/bin/hop"
+
+
+def default_db():
+    return distribution.active_home() / "tasks.db"
 APPLICATION_ID = 0x41495045  # AIPE
 REPORT_KINDS = ("progress", "blocked", "done")
 STATUS_NAMES = {
@@ -72,7 +77,7 @@ class RunningTaskError(ValueError):
 
 
 def connect(path, *, initialize=True):
-    return connect_database(path, DEFAULT_DB.parent, APPLICATION_ID, SCHEMA, initialize=initialize)
+    return connect_database(path, default_db().parent, APPLICATION_ID, SCHEMA, initialize=initialize)
 
 
 def key(prefix):
