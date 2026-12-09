@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-09
+
 - Store default databases directly inside the active runtime home (`~/.toolbelt/ai-board/tasks.db` and `board.db` on Toolbelt installs, or `~/.ai-board/tasks.db` and `board.db` by default) instead of `~/.local/state/ai-board/`.
 - Add multi-location database scanning and switching in the desktop app (Toolbelt, public home, legacy XDG, Hop project workspaces, and custom files).
 - Add agent CLI discovery, status display, and one-click CLI install/sync (`ai-board install-cli`) in desktop Settings, and prefer the synced installed CLI path in generated agent prompts.
