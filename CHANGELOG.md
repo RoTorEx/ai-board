@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Highlight `Waiting for Review` and `Blocked` tasks across all projects with a global Needs Attention sidebar switcher, Dock badge, local notifications, and live project activity counts in the project picker.
+- Add a complete review feedback loop (`request-changes`) that appends Markdown review notes to the task brief and returns it to `To Do` or directly reassigns an idle agent.
+- Wake waiting workers (`take --wait` / `claim --wait`) immediately when a task is directly assigned to them, and upgrade exact `--for-review` report replays from `done` to `waiting_review`.
+- Overhaul the desktop task workflow: wider Markdown task editor with a brief template button and `⌘↩` submit, inline 1-click actions (`Release to To Do`, `Approve`, `Request Changes`, `Copy Nudge`), full status filter chips (`All`, `Review`, `To Do`, `Active`, `Drafts`, `Done`), live search (`⌘F`), editable `To Do` tasks (`edit-task`), and pipe/task lifecycle management (`rename`, `delete`, `delete-task`, `clear-done`).
+- Remember the last selected project, per-project pipe, preferred vendor, and ready-for-work toggle across app launches, remove the disabled iTerm2 placeholder, show live agent status and active task links in the roster, and support `agent projects` without an initialized database.
+
 ## [0.1.2] - 2026-12-08
 
 - Read board snapshots through a persistent native SQLite connection.

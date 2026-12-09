@@ -6,7 +6,7 @@ struct DesktopApp: App {
         WindowGroup("AI Board", id: "board") {
             BoardView()
         }
-        .defaultSize(width: 935, height: 550)
+        .defaultSize(width: 1060, height: 680)
         .windowResizability(.contentMinSize)
     }
 }

@@ -12,14 +12,17 @@ struct BoardReaderChecks {
                                        taskLimit: 2, expandedTask: nil, reportLimit: 2)
         let now = Date(timeIntervalSince1970: 1_767_225_600)
         let initial = try reader.snapshot(selection, now: now)
-        precondition(initial.pipes[0].drafts == 1 && initial.pipes[0].running == 1)
-        precondition(initial.pipes[0].waiting)
+        precondition(initial.pipes[0].drafts == 1 && initial.pipes[0].running == 1 && initial.pipes[0].done == 1)
+        precondition(initial.pipes[0].waiting && initial.pipes[0].activeAgents == 1 && initial.pipes[0].waitingAgents == 1)
+        precondition(initial.activity["personal/reader-test"]?.pipes == 1)
         precondition(initial.detail?.tasks.map(\.title) == ["Active", "Draft"])
         precondition(initial.detail?.tasks.first?.reportCount == 3)
         precondition(initial.detail?.tasks.first?.agent == "Codex (Reader) | fixture")
+        precondition(initial.detail?.members.first?.waiting == true)
+        precondition(initial.detail?.members.first?.currentTaskId == active)
         precondition(initial.detail?.hasMoreTasks == true && initial.detail?.expanded == nil)
         let expired = try reader.snapshot(selection, now: now.addingTimeInterval(400_000_000))
-        precondition(!expired.pipes[0].waiting)
+        precondition(!expired.pipes[0].waiting && expired.pipes[0].waitingAgents == 0)
 
         let expanded = BoardSelection(project: selection.project, pipe: pipe, filter: .all,
                                       taskLimit: 2, expandedTask: active, reportLimit: 2)
@@ -27,6 +30,8 @@ struct BoardReaderChecks {
         precondition(detail?.expanded?.body == "## Active brief")
         precondition(detail?.expanded?.reports.map(\.body) == ["Report 2", "Report 3"])
         precondition(detail?.expanded?.hasEarlierReports == true)
+        let latest = try reader.latestReport(active, in: pipe)
+        precondition(latest == "Report 3")
 
         var writer: OpaquePointer?
         precondition(sqlite3_open_v2(path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
@@ -39,6 +44,19 @@ struct BoardReaderChecks {
         let updated = try reader.snapshot(expanded, now: now).detail
         precondition(updated?.tasks.first?.reportCount == 4)
         precondition(updated?.expanded?.reports.map(\.body) == ["Report 3", "New report"])
+
+        let reviewUpdate = "UPDATE pipe_tasks SET status='waiting_review' WHERE id=\(active)"
+        precondition(sqlite3_exec(writer, reviewUpdate, nil, nil, nil) == SQLITE_OK)
+        let reviewed = try reader.snapshot(BoardSelection(project: selection.project, pipe: pipe, filter: .needsReview,
+                                                          taskLimit: 5, expandedTask: nil, reportLimit: 2), now: now)
+        precondition(reviewed.pipes[0].waitingReview == 1 && reviewed.pipes[0].attentionKind == .review)
+        precondition(reviewed.attention.first?.id == active && reviewed.activity["personal/reader-test"]?.waitingReview == 1)
+        precondition(reviewed.detail?.tasks.map(\.id) == [active])
+
+        let searched = try reader.snapshot(BoardSelection(project: selection.project, pipe: pipe, filter: .all,
+                                                          search: "Archived", taskLimit: 5, expandedTask: nil,
+                                                          reportLimit: 2), now: now).detail
+        precondition(searched?.tasks.map(\.title) == ["Newer archive"])
 
         let drafts = try reader.snapshot(BoardSelection(project: selection.project, pipe: pipe, filter: .drafts,
                                                         taskLimit: 2, expandedTask: nil, reportLimit: 2)).detail

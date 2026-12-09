@@ -104,11 +104,11 @@ This runs the checks, builds and verifies the app, installs it at `/Applications
 
 Use `make desktop` to build a standalone test bundle in `.build` without installing it. The CLI installer and updater described above have their own destination.
 
-Choose a Hop project and add a named pipe. Use **Attach Agent** to name a session and copy its connection prompt, or drag the action into an agent's input. Submit the prompt in the intended session. Use **Copy Orchestrator Prompt** in the project toolbar to give another session the commands for assigning tasks and reading reports.
+Choose a Hop project (`⌘P`) and add a named pipe (`⇧⌘N`). The app remembers your last project and pipe and sorts projects with active pipes or pending reviews to the top of the picker. Use **Attach Agent** to pick a vendor preset, name a session and copy its connection prompt (or drag the action into an agent's input). Use the toolbar **Orchestrator** button to copy or configure the coordinating prompt.
 
-A pipe can hold several named agent sessions, each with its own in-progress task. **Agents** shows who is connected. The vendor, session name and session ID display as `Vendor (Session Name) | ID`. Use the session name you recognize in your terminal. **Detach** removes an idle session from the pipe. **Open in iTerm2** is a disabled control for terminal navigation.
+A pipe can hold several named agent sessions, each with its own in-progress task. **Agents** shows each session's live state (working on `#ID`, waiting for work, or idle), lets you copy a tailored **Nudge** message, and lets you **Detach** an idle session.
 
-**New Task** saves a draft by default. Add or revise instructions with **Edit Draft**, then select **To Do** in the card's status menu to release the task. The menu also includes **In Progress**, **Waiting for Review**, **Review**, **Done** and **Blocked**. When the agent takes the task, its session appears on the card. The list shows unfinished tasks first along with the creation time, author and report count. Open a task by its title to read its brief and reports as Markdown. Use **Show More Tasks** or **Show Earlier Reports** to load more history. Older tasks may have no recorded creation time or author.
+**New Task** (`⌘N`) opens a resizable Markdown editor with a one-click **Insert Brief Template** button (`Goal / Constraints / Verify / Report`) and `⌘↩` save. Drafts can be edited or released in one click with **Release to To Do**; unclaimed **To Do** tasks can also be edited in place. When a worker reports `--for-review` or `blocked`, the task surfaces in the sidebar **Needs Attention** switcher, Dock badge, and local notifications. Approve it in one click or use **Request Changes…** to append Markdown review feedback to the brief and route it back to **To Do** or directly to an idle agent. Filter by **Review**, **To Do**, **Active**, **Drafts**, or **Done**, search by `#ID`, title, or brief (`⌘F`), and use context menus to rename/delete idle pipes, delete inactive tasks, or clear completed tasks.
 
 **Waiting for work** means a CLI process has registered a bounded wait. A queued task with **Needs a nudge** can be collected the next time the agent checks its track. **Task claimed** describes the recorded claim. A worker can explicitly recover its running task after a restart. After checking the effects of the prior attempt, an orchestrator can requeue it. A delayed report or retry for an older attempt cannot change the new one.
 
@@ -152,9 +152,12 @@ To prepare work for later, save it with `--draft` and mark it ready when the ins
 ```sh
 ai-board agent assign A-... "Build verification" "Check the candidate" --request build-42 --draft --text ''
 ai-board agent edit-draft A-... "Build verification" 42 "Check the candidate" --file brief.md
+ai-board agent edit-task A-... "Build verification" 42 "Check the candidate" --file brief.md
 ai-board agent set-readiness A-... "Build verification" 42 ready
 ai-board agent set-readiness A-... "Build verification" 42 draft
 ai-board agent set-status A-... "Build verification" 42 review
+ai-board agent request-changes A-... "Build verification" 42 --text "Add edge-case checks."
+ai-board agent delete-task A-... "Build verification" 42
 ```
 
 Use the task ID returned by `assign`. Plain `assign` queues work immediately. The desktop orchestrator prompt uses `--draft` for preparation and a separate readiness command for release. Worker bindings list and take tasks after release.

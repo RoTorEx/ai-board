@@ -18,17 +18,23 @@ def input_options(parser):
 def add_draft_parsers(actions, *, scoped=False):
     readiness = actions.add_parser("set-readiness", help="mark a task ready or return it to draft before pickup")
     edit = actions.add_parser("edit-draft", help="update the title and instructions of a draft")
+    edit_any = actions.add_parser("edit-task", help="update the title and instructions of a draft or ready task")
     status = actions.add_parser("set-status", help="change a task's workflow status")
-    for parser in (readiness, edit, status):
+    changes = actions.add_parser("request-changes", help="append review feedback and return a task to work")
+    delete_t = actions.add_parser("delete-task", help="delete an inactive task and its reports")
+    for parser in (readiness, edit, edit_any, status, changes, delete_t):
         if scoped:
             parser.add_argument("session")
         parser.add_argument("pipe")
         parser.add_argument("task", type=int, metavar="TASK")
     readiness.add_argument("state", choices=("draft", "ready"))
-    edit.add_argument("title")
-    input_options(edit)
+    for parser in (edit, edit_any):
+        parser.add_argument("title")
+        input_options(parser)
     status.add_argument("status", choices=pipes.STATUS_NAMES)
     status.add_argument("--agent", help="connected agent ID for a manual In Progress assignment")
+    changes.add_argument("--agent", help="connected agent ID for a direct In Progress reassignment")
+    input_options(changes)
 
 
 def add_detach_parser(actions, *, scoped=False):
@@ -47,6 +53,11 @@ def add_parser(commands):
     create = actions.add_parser("create", help="create a named pipe for a project")
     create.add_argument("project")
     create.add_argument("name")
+    rename = actions.add_parser("rename", help="rename an existing pipe")
+    rename.add_argument("pipe")
+    rename.add_argument("name")
+    actions.add_parser("delete", help="delete an idle pipe and its tasks").add_argument("pipe")
+    actions.add_parser("clear-done", help="remove completed tasks from a pipe").add_argument("pipe")
     overview = actions.add_parser("list", help="pipe status and optionally one inbox and outbox")
     overview.add_argument("--project")
     overview.add_argument("--selected", metavar="PIPE")
@@ -124,6 +135,12 @@ def run(db, args):
         result = pipes.projects(db, args.hop)
     elif action == "create":
         result = pipes.create(db, args.project, args.name)
+    elif action == "rename":
+        result = pipes.rename_pipe(db, args.pipe, args.name)
+    elif action == "delete":
+        result = pipes.delete_pipe(db, args.pipe)
+    elif action == "clear-done":
+        result = pipes.clear_done(db, args.pipe)
     elif action == "list":
         result = pipes.overview(db, args.project, args.selected, args.known_detail)
     elif action == "invite":
@@ -136,8 +153,14 @@ def run(db, args):
         result = pipes.set_readiness(db, args.pipe, args.task, args.state == "ready")
     elif action == "edit-draft":
         result = pipes.edit_draft(db, args.pipe, args.task, args.title, read_body(args))
+    elif action == "edit-task":
+        result = pipes.edit_task(db, args.pipe, args.task, args.title, read_body(args))
     elif action == "set-status":
         result = pipes.set_status(db, args.pipe, args.task, pipes.STATUS_NAMES[args.status], args.agent)
+    elif action == "request-changes":
+        result = pipes.request_changes(db, args.pipe, args.task, read_body(args), args.agent)
+    elif action == "delete-task":
+        result = pipes.delete_task(db, args.pipe, args.task)
     elif action == "detach-agent":
         result = pipes.detach_member(db, args.pipe, args.agent)
     elif action == "claim":

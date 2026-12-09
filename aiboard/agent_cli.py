@@ -71,8 +71,12 @@ def check_page(after, limit):
         raise ValueError("use a non-negative cursor and a limit of 1 to 100")
 
 
-def catalog(db):
-    entries = pipes.projects(db, os.environ.get("AI_BOARD_HOP") or pipes.DEFAULT_HOP)
+def catalog(db=None):
+    hop = os.environ.get("AI_BOARD_HOP") or pipes.DEFAULT_HOP
+    if db is None:
+        entries = pipes.projects_from_hop(hop)
+    else:
+        entries = pipes.projects(db, hop)
     return entries["projects"], entries["hop_error"]
 
 
@@ -209,12 +213,14 @@ def status(db, scope):
     rows = pipes.overview(db, scope["project"], None)["pipes"]
     if "worker" not in scope:
         return [dict(id=row["id"], name=row["name"], drafts=row["drafts"], queued=row["queued"], running=row["running"],
-                     blocked=row["blocked"], waiting=row["waiting"], attached=bool(row["attached_at"])) for row in rows]
+                     waiting_review=row["waiting_review"], review=row["review"], blocked=row["blocked"],
+                     done=row["done"], waiting=row["waiting"], attached=bool(row["attached_at"])) for row in rows]
     row = next(row for row in rows if row["id"] == scope["pipe"])
     worker = pipes.get_worker(db, scope["worker"])
     busy = pipes.current(db, scope["worker"]) is not None
     state = "busy" if busy else "ready" if row["queued"] else "idle"
     return dict(state=state, queued=row["queued"], blocked=row["blocked"],
+                waiting_review=row["waiting_review"],
                 waiting=bool(worker["waiting_until"] and worker["waiting_until"] > utcstamp()))
 
 
@@ -291,8 +297,14 @@ def perform(db, database, args, scope):
         return pipes.set_readiness(db, pipe, args.task, args.state == "ready")
     if action == "edit-draft":
         return pipes.edit_draft(db, pipe, args.task, args.title, read_body(args))
+    if action == "edit-task":
+        return pipes.edit_task(db, pipe, args.task, args.title, read_body(args))
     if action == "set-status":
         return pipes.set_status(db, pipe, args.task, pipes.STATUS_NAMES[args.status], args.agent)
+    if action == "request-changes":
+        return pipes.request_changes(db, pipe, args.task, read_body(args), args.agent)
+    if action == "delete-task":
+        return pipes.delete_task(db, pipe, args.task)
     if action == "detach-agent":
         return pipes.detach_member(db, pipe, args.agent)
     author = scope.get("author") or pipes.session_label("Unknown vendor", "Unnamed session", args.session)
@@ -301,6 +313,9 @@ def perform(db, database, args, scope):
 
 def run(args):
     database = Path(args.db).expanduser().absolute()
+    if args.agent_action == "projects" and not database.is_file():
+        projects, error = catalog(None)
+        return json.dumps(dict(projects=projects, hop_error=error), ensure_ascii=False, separators=(",", ":"))
     if not database.is_file():
         raise ValueError("open the intended board or create a pipe there first")
     handle = getattr(args, "session", None)

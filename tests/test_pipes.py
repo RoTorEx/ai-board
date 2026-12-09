@@ -204,3 +204,56 @@ class PipeTests(unittest.TestCase):
                       self.command("--db", self.env["AI_BOARD_DB"], "pipe", "list", ok=False))
         self.assertIn("unrecognized board database", self.command("--db", self.path, "list", ok=False))
         self.assertIn("Old item", self.command("fixture"))
+
+    def test_direct_assignment_wakes_waiting_worker_and_for_review_replay_upgrades_status(self):
+        pipe, worker = self.worker()
+        task = self.pipe("enqueue", pipe, "Draft check", "--draft", "--text", "Verify directly.")["id"]
+        with subprocess.Popen([sys.executable, str(CLI), "pipe", "claim", worker, "--wait", "5"],
+                              env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as waiter:
+            self.wait_until_registered()
+            self.pipe("set-status", pipe, task, "in-progress")
+            output, error = waiter.communicate(timeout=6)
+            self.assertEqual(waiter.returncode, 0, error)
+            picked = json.loads(output)
+        self.assertEqual((picked["id"], picked["attempt"]), (task, 1))
+        first = self.pipe("report", worker, task, 1, "done", "--text", "Looks good")
+        replayed = self.pipe("report", worker, task, 1, "done", "--for-review", "--text", "Looks good")
+        self.assertEqual(first, replayed)
+        snapshot = self.pipe("list", "--project", "personal/fixture", "--selected", pipe)
+        self.assertEqual(snapshot["pipes"][0]["waiting_review"], 1)
+        self.assertEqual(snapshot["detail"]["tasks"][0]["status"], "waiting_review")
+        self.assertEqual(len(snapshot["detail"]["reports"]), 1)
+
+    def test_edit_task_request_changes_and_pipe_task_lifecycle(self):
+        pipe, worker = self.worker()
+        other = self.pipe("create", "personal/fixture", "Other")["id"]
+        self.command("pipe", "rename", pipe, "Other", ok=False)
+        renamed = self.pipe("rename", pipe, "Backend")
+        self.assertEqual(renamed["name"], "Backend")
+
+        task = self.pipe("enqueue", pipe, "Initial", "--text", "First brief.")["id"]
+        self.pipe("edit-task", pipe, task, "Refined", "--text", "Updated brief.")
+        self.command("pipe", "edit-task", pipe, task, "Empty", "--text", "", ok=False)
+        claimed = self.pipe("claim", worker)
+        self.assertEqual((claimed["title"], claimed["body"]), ("Refined", "Updated brief."))
+        self.command("pipe", "edit-task", pipe, task, "Blocked", "--text", "No.", ok=False)
+        self.command("pipe", "delete-task", pipe, task, ok=False)
+        self.command("pipe", "delete", pipe, ok=False)
+        self.command("pipe", "request-changes", pipe, task, "--text", "Too early", ok=False)
+
+        self.pipe("report", worker, task, 1, "done", "--for-review", "--text", "First pass")
+        changed = self.pipe("request-changes", pipe, task, "--text", "Please add edge-case coverage.")
+        self.assertEqual(changed["status"], "queued")
+        second = self.pipe("claim", worker)
+        self.assertEqual(second["attempt"], 2)
+        self.assertIn("### Review feedback (after attempt 1)", second["body"])
+        self.assertIn("Please add edge-case coverage.", second["body"])
+        self.pipe("report", worker, task, 2, "done", "--text", "Fixed")
+
+        extra = self.pipe("enqueue", pipe, "Temporary", "--draft", "--text", "")["id"]
+        self.pipe("delete-task", pipe, extra)
+        cleared = self.pipe("clear-done", pipe)
+        self.assertEqual(cleared["deleted"], 1)
+        self.assertEqual(self.pipe("list", "--selected", pipe)["detail"]["tasks"], [])
+        self.assertTrue(self.pipe("delete", pipe)["deleted"])
+        self.assertEqual([entry["id"] for entry in self.pipe("list", "--project", "personal/fixture")["pipes"]], [other])

@@ -81,11 +81,14 @@ final class BoardReader {
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pipe_members'", map: { $0.int(0) }
         ).isEmpty
         let summaries = try pipes(in: selection.project, named: named, now: now)
+        let activity = try projectActivities()
+        let attention = try attentionItems()
         let detail = try selection.pipe.flatMap { id -> PipeDetail? in
             guard summaries.contains(where: { $0.pipe.id == id }) else { return nil }
-            return try pipeDetail(id, selection: selection, columns: columns, named: named)
+            return try pipeDetail(id, selection: selection, columns: columns, named: named, now: now)
         }
-        let result = ProjectSnapshot(pipes: summaries.map(\.pipe), detail: detail)
+        let result = ProjectSnapshot(pipes: summaries.map(\.pipe), detail: detail,
+                                     activity: activity, attention: attention)
         try execute("COMMIT")
         cache = CachedSnapshot(selection: selection, version: version,
                                expiresAt: summaries.compactMap(\.expiry).min(), snapshot: result)
@@ -102,59 +105,172 @@ final class BoardReader {
         return body
     }
 
+    func latestReport(_ id: Int, in pipe: String) throws -> String {
+        guard let body = try query("""
+            SELECT r.body FROM pipe_reports r JOIN pipe_tasks t ON t.id=r.task_id
+            WHERE r.task_id=? AND t.pipe_id=? ORDER BY r.id DESC LIMIT 1
+            """, [.integer(id), .text(pipe)], map: { $0.string(0) }).first else {
+            throw BoardError(message: "This task has no reports yet.")
+        }
+        return body
+    }
+
+    private func projectActivities() throws -> [String: ProjectActivity] {
+        let rows = try query("""
+            SELECT p.project, COUNT(DISTINCT p.id),
+                   COUNT(CASE WHEN t.status='waiting_review' THEN 1 END),
+                   COUNT(CASE WHEN t.status='blocked' THEN 1 END),
+                   COUNT(CASE WHEN t.status='running' THEN 1 END),
+                   COUNT(CASE WHEN t.status='queued' THEN 1 END)
+            FROM pipes p LEFT JOIN pipe_tasks t ON t.pipe_id=p.id
+            GROUP BY p.project
+            """) { row in
+                (row.string(0), ProjectActivity(pipes: row.int(1), waitingReview: row.int(2),
+                                                blocked: row.int(3), running: row.int(4), queued: row.int(5)))
+            }
+        return Dictionary(uniqueKeysWithValues: rows)
+    }
+
+    private func attentionItems() throws -> [AttentionItem] {
+        try query("""
+            SELECT t.id, p.project, p.id, p.name, t.title, t.status
+            FROM pipe_tasks t JOIN pipes p ON p.id=t.pipe_id
+            WHERE t.status IN ('blocked','waiting_review')
+            ORDER BY CASE t.status WHEN 'blocked' THEN 0 ELSE 1 END, t.id DESC
+            LIMIT 25
+            """) { row in
+                AttentionItem(id: row.int(0), project: row.string(1), pipeId: row.string(2),
+                              pipeName: row.string(3), title: row.string(4), status: row.string(5))
+            }
+    }
+
     private func pipes(in project: String, named: Bool, now: Date) throws -> [(pipe: ProjectPipe, expiry: Date?)] {
-        let members = named ? """
-            SELECT pipe_id, MAX(attached_at) AS attached_at, MAX(waiting_until) AS waiting_until
-            FROM pipe_members WHERE detached_at IS NULL GROUP BY pipe_id
-            """ : "SELECT NULL AS pipe_id, NULL AS attached_at, NULL AS waiting_until WHERE 0"
+        struct MemberAggregate {
+            var active = 0
+            var waiting = 0
+            var latestAttached: String?
+            var latestWaiting: Date?
+        }
+        var byPipe: [String: MemberAggregate] = [:]
+        if named {
+            let memberRows = try query("""
+                SELECT m.pipe_id, m.attached_at, m.waiting_until
+                FROM pipe_members m JOIN pipes p ON p.id=m.pipe_id
+                WHERE p.project=? AND m.detached_at IS NULL
+                """, [.text(project)]) { row in
+                    (row.string(0), row.text(1), row.text(2))
+                }
+            for (pipeId, attached, waitingUntil) in memberRows {
+                var agg = byPipe[pipeId] ?? MemberAggregate()
+                agg.active += 1
+                if let attached, agg.latestAttached.map({ attached > $0 }) ?? true {
+                    agg.latestAttached = attached
+                }
+                if let expiry = waitingUntil.flatMap(timestamps.date(from:)), expiry > now {
+                    agg.waiting += 1
+                    if agg.latestWaiting.map({ expiry > $0 }) ?? true {
+                        agg.latestWaiting = expiry
+                    }
+                }
+                byPipe[pipeId] = agg
+            }
+        }
         return try query("""
             SELECT p.id, p.name,
                    COUNT(CASE WHEN t.status='draft' THEN 1 END),
                    COUNT(CASE WHEN t.status='queued' THEN 1 END),
                    COUNT(CASE WHEN t.status='running' THEN 1 END),
+                   COUNT(CASE WHEN t.status='waiting_review' THEN 1 END),
+                   COUNT(CASE WHEN t.status='review' THEN 1 END),
                    COUNT(CASE WHEN t.status='blocked' THEN 1 END),
-                   COALESCE(m.attached_at, p.attached_at), p.waiting_until, m.waiting_until
-            FROM pipes p LEFT JOIN (\(members)) m ON m.pipe_id=p.id
-            LEFT JOIN pipe_tasks t ON t.pipe_id=p.id AND t.status IN ('draft','queued','running','blocked')
+                   COUNT(CASE WHEN t.status='done' THEN 1 END),
+                   p.attached_at, p.waiting_until
+            FROM pipes p LEFT JOIN pipe_tasks t ON t.pipe_id=p.id
             WHERE p.project=? GROUP BY p.id ORDER BY p.name COLLATE NOCASE
             """, [.text(project)]) { row in
-                let expiry = [row.text(7), row.text(8)].compactMap { $0.flatMap(timestamps.date(from:)) }
-                    .max().flatMap { $0 > now ? $0 : nil }
-                return (ProjectPipe(id: row.string(0), name: row.string(1), drafts: row.int(2), queued: row.int(3),
-                                    running: row.int(4), blocked: row.int(5), attachedAt: row.text(6),
-                                    waiting: expiry != nil), expiry)
+                let id = row.string(0)
+                let agg = byPipe[id]
+                let legacyExpiry = row.text(10).flatMap(timestamps.date(from:)).flatMap { $0 > now ? $0 : nil }
+                let expiry = [legacyExpiry, agg?.latestWaiting].compactMap { $0 }.max()
+                let attachedAt = agg?.latestAttached ?? row.text(9)
+                let activeAgents = (agg?.active ?? 0) > 0 ? (agg?.active ?? 0) : (attachedAt != nil ? 1 : 0)
+                let waitingAgents = (agg?.active ?? 0) > 0 ? (agg?.waiting ?? 0) : (legacyExpiry != nil ? 1 : 0)
+                return (ProjectPipe(id: id, name: row.string(1), drafts: row.int(2), queued: row.int(3),
+                                    running: row.int(4), waitingReview: row.int(5), review: row.int(6),
+                                    blocked: row.int(7), done: row.int(8), attachedAt: attachedAt,
+                                    waiting: expiry != nil, activeAgents: activeAgents,
+                                    waitingAgents: waitingAgents), expiry)
             }
     }
 
-    private func pipeDetail(_ id: String, selection: BoardSelection, columns: Set<String>, named: Bool) throws -> PipeDetail {
+    private func pipeDetail(_ id: String, selection: BoardSelection, columns: Set<String>, named: Bool, now: Date) throws -> PipeDetail {
         let worker = try query("SELECT worker FROM pipes WHERE id=?", [.text(id)], map: { $0.string(0) }).first ?? ""
         let label = "m.vendor || ' (' || m.session_name || ') | ' || m.session_id"
         let createdAt = columns.contains("created_at") ? "t.created_at" : "NULL"
         let createdBy = columns.contains("created_by") ? "t.created_by" : "NULL"
+        let memberCol = named ? "t.member_id" : "NULL"
         let join = named ? "LEFT JOIN pipe_members m ON m.id=t.member_id" : ""
-        let statusFilter = selection.filter.status.map { [SQLValue.text($0)] } ?? []
+
+        var clauses = ["t.pipe_id=?"]
+        var params: [SQLValue] = [.text(id)]
+        if let filterSQL = selection.filter.sqlClause {
+            clauses.append(filterSQL)
+        }
+        let trimmedSearch = selection.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedSearch.isEmpty {
+            let escaped = trimmedSearch
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "%", with: "\\%")
+                .replacingOccurrences(of: "_", with: "\\_")
+            let pattern = "%\(escaped)%"
+            clauses.append("(t.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\' OR CAST(t.id AS TEXT) = ?)")
+            params += [.text(pattern), .text(pattern), .text(trimmedSearch.trimmingCharacters(in: CharacterSet(charactersIn: "#")))]
+        }
+        params.append(.integer(selection.taskLimit + 1))
+
+        let order = """
+            CASE t.status
+                WHEN 'blocked' THEN 0
+                WHEN 'waiting_review' THEN 1
+                WHEN 'review' THEN 2
+                WHEN 'running' THEN 3
+                WHEN 'queued' THEN 4
+                WHEN 'draft' THEN 5
+                ELSE 6
+            END, t.id DESC
+            """
+
         let tasks = try query("""
-            SELECT t.id, t.title, t.status, t.attempt, \(createdAt), \(createdBy), \(named ? label : "NULL"),
+            SELECT t.id, t.title, t.status, t.attempt, \(createdAt), \(createdBy), \(memberCol),
+                   \(named ? label : "NULL"),
                    (SELECT COUNT(*) FROM pipe_reports r WHERE r.task_id=t.id)
-            FROM pipe_tasks t \(join) WHERE t.pipe_id=? \(statusFilter.isEmpty ? "" : "AND t.status=?")
-            ORDER BY t.status='done', t.id DESC LIMIT ?
-            """, [.text(id)] + statusFilter + [.integer(selection.taskLimit + 1)]) { row in
+            FROM pipe_tasks t \(join) WHERE \(clauses.joined(separator: " AND "))
+            ORDER BY \(order) LIMIT ?
+            """, params) { row in
                 PipeTask(id: row.int(0), title: row.string(1), status: row.string(2), attempt: row.int(3),
                          createdAt: row.text(4).flatMap(timestamps.date(from:)), createdBy: row.text(5),
-                         agent: row.text(6), reportCount: row.int(7))
+                         agentId: row.text(6), agent: row.text(7), reportCount: row.int(8))
             }
         let visible = Array(tasks.prefix(selection.taskLimit))
-        let members = named ? try query("""
-            SELECT m.id, \(label), EXISTS(SELECT 1 FROM pipe_tasks t WHERE t.member_id=m.id AND t.status='running')
+        let members: [PipeMember] = named ? try query("""
+            SELECT m.id, \(label), m.vendor, m.session_name, m.session_id, m.waiting_until,
+                   (SELECT t.id FROM pipe_tasks t WHERE t.member_id=m.id AND t.status='running' LIMIT 1),
+                   (SELECT t.title FROM pipe_tasks t WHERE t.member_id=m.id AND t.status='running' LIMIT 1)
             FROM pipe_members m WHERE m.pipe_id=? AND m.detached_at IS NULL ORDER BY m.attached_at, m.id
             """, [.text(id)]) { row in
-                PipeMember(id: row.string(0), label: row.string(1), busy: row.int(2) != 0)
+                let waiting = row.text(5).flatMap(timestamps.date(from:)).map { $0 > now } ?? false
+                let taskId = row.optionalInt(6)
+                return PipeMember(id: row.string(0), label: row.string(1), vendor: row.string(2),
+                                  sessionName: row.string(3), sessionId: row.string(4),
+                                  busy: taskId != nil, waiting: waiting,
+                                  currentTaskId: taskId, currentTaskTitle: row.text(7))
             } : []
         let expanded = try visible.first { $0.id == selection.expandedTask }.map {
             try taskContent($0.id, in: id, reportLimit: selection.reportLimit)
         }
-        return PipeDetail(id: id, worker: worker, filter: selection.filter, tasks: visible,
-                          hasMoreTasks: tasks.count > visible.count, members: members, expanded: expanded)
+        return PipeDetail(id: id, worker: worker, filter: selection.filter, search: selection.search,
+                          tasks: visible, hasMoreTasks: tasks.count > visible.count,
+                          members: members, expanded: expanded)
     }
 
     private func taskContent(_ id: Int, in pipe: String, reportLimit: Int) throws -> TaskContent {
@@ -215,6 +331,10 @@ private struct SQLiteRow {
     let statement: OpaquePointer
 
     func int(_ column: Int32) -> Int { Int(sqlite3_column_int64(statement, column)) }
+
+    func optionalInt(_ column: Int32) -> Int? {
+        sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(statement, column))
+    }
 
     func string(_ column: Int32) -> String { text(column) ?? "" }
 

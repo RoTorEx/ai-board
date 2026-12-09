@@ -1,6 +1,18 @@
 # AI Board
 
-The user commands, status meanings, hierarchy and Quick Look format are in [README.md](README.md).
-The SQLite schema and item writes live in `aiboard/store.py`. Views, cell layout and export publication live in `aiboard/views.py`, `layout.py` and `exports.py`. The CLI is `aiboard/cli.py`.
+AI Board has two local SQLite boards in one package:
 
-Run `make check`. The suite uses temporary databases and ten real CLI processes. Run `make install-local` to replace the Toolbelt executable after verification. Use a disposable `--db` for demonstrations and tests. The board and exported work records are local user data.
+1. **Agent pipes & macOS app** (`~/.local/state/ai-board/pipes.db`): Hop-backed project pipes, named agent sessions, task briefs/reports, review feedback loops, and the native SwiftUI window (`desktop/`).
+   - Backend and CLI: `aiboard/pipes.py`, `aiboard/pipe_cli.py`, `aiboard/agent_cli.py`.
+   - Native desktop app: `desktop/DesktopApp.swift`, `desktop/BoardView.swift`, `desktop/BoardClient.swift`, `desktop/BoardReader.swift`, `desktop/BoardMarkdown.swift`, `desktop/BoardSettings.swift`.
+   - Quick start: [docs/agent-pipes-quickstart.md](docs/agent-pipes-quickstart.md) and [README.md](README.md#desktop-app).
+2. **Terminal & Quick Look board** (`~/.local/state/ai-board/board.db`): hierarchical task/feature/business status tables and atomic Quick Look exports.
+   - Storage and views: `aiboard/store.py`, `aiboard/views.py`, `aiboard/layout.py`, `aiboard/exports.py`, `aiboard/cli.py`.
+
+## Verification and local installs
+
+- Run `make check` to execute the full Python and native Swift `BoardReader` test suite against temporary databases.
+- Run `make desktop` to compile and sign a test bundle at `.build/AI Board.app`.
+- Run `make reinstall` to verify, build, and install `/Applications/AI Board.app`.
+- Run `make install-local PREFIX="$HOME/.toolbelt/ai-board"` to update the Toolbelt CLI.
+- Always use a disposable `--db` for demonstrations and manual tests; never write test data to the user's default databases.

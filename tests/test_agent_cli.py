@@ -216,3 +216,43 @@ class AgentCLITests(unittest.TestCase):
         session = self.call("agent", "bind", "--worker", self.worker, cwd=linked_project)["session"]
         self.call("agent", "take", session, cwd=project, error="bound checkout")
         self.assertEqual(self.call("agent", "take", session, cwd=linked_project)["state"], "idle")
+
+    def test_agent_projects_works_without_existing_database(self):
+        missing = self.root / "uninitialized.db"
+        result = subprocess.run([sys.executable, CLI, "--db", missing, "agent", "projects"],
+                                cwd=self.checkout, env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual([entry["id"] for entry in payload["projects"]], ["personal/lab", "work/lab"])
+        self.assertFalse(missing.exists())
+
+    def test_agent_edit_task_request_changes_and_direct_reassignment_wakes_waiter(self):
+        coordinator = self.call("agent", "bind", "--project", "personal/lab", "--vendor", "Claude",
+                                "--session-name", "Lead", "--session-id", "lead-1")["session"]
+        worker = self.call("agent", "bind", "--worker", self.worker, "--vendor", "Codex",
+                           "--session-name", "Worker", "--session-id", "work-1")["session"]
+        task = self.call("agent", "assign", coordinator, "Review", "Check API", "--text", "Inspect routes.")["id"]
+        self.call("agent", "edit-task", coordinator, "Review", task, "Check API v2", "--text", "Inspect v2 routes.")
+        taken = self.call("agent", "take", worker)
+        self.assertEqual((taken["title"], taken["body"]), ("Check API v2", "Inspect v2 routes."))
+        self.call("agent", "report", worker, taken["receipt"], "done", "--for-review", "--text", "Done v1")
+        pipes_status = self.call("agent", "status", coordinator)
+        self.assertEqual(pipes_status[0]["waiting_review"], 1)
+
+        member_id = self.call("pipe", "list", "--selected", self.pipe)["detail"]["members"][0]["id"]
+        with subprocess.Popen([sys.executable, CLI, "--db", self.db, "agent", "take", worker, "--wait", "5"],
+                              cwd=self.checkout, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True) as waiter:
+            for _ in range(25):
+                if self.call("agent", "status", worker)["waiting"]:
+                    break
+                time.sleep(0.05)
+            self.call("agent", "request-changes", coordinator, "Review", task,
+                      "--agent", member_id, "--text", "Also verify 404 handling.")
+            output, error = waiter.communicate(timeout=6)
+            self.assertEqual(waiter.returncode, 0, error)
+            woke = json.loads(output)
+        self.assertEqual(woke["receipt"], f"{task}.2")
+        self.assertIn("Also verify 404 handling.", woke["body"])
+        self.call("agent", "report", worker, woke["receipt"], "done", "--text", "404 covered")
+        self.assertTrue(self.call("agent", "delete-task", coordinator, "Review", task)["deleted"])
