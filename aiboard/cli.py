@@ -9,10 +9,10 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-from . import __version__, agent_cli, distribution, exports, pipe_cli, pipes, store, views
+from . import __version__, agent_cli, distribution, exports, mcp_server, pipe_cli, pipes, store, views
 
 
-COMMANDS = {"list", "business", "show", "next", "log", "render", "add", "set", "done", "archive", "export", "version", "update", "install-cli", "pipe", "agent"}
+COMMANDS = {"list", "business", "show", "next", "log", "render", "add", "set", "done", "archive", "export", "version", "update", "install-cli", "pipe", "agent", "mcp"}
 
 
 def scope_options(parser):
@@ -109,6 +109,9 @@ def parser():
     actions.add_parser("refresh")
     pipe_cli.add_parser(commands)
     agent_cli.add_parser(commands)
+    mcp_cmd = commands.add_parser("mcp", help="run the built-in stdio MCP server")
+    mcp_cmd.add_argument("--tasks-db", help="override tasks.db path for pipe/worker tools")
+    mcp_cmd.add_argument("--tactical-db", help="override board.db path for tactical board tools")
     return top
 
 
@@ -120,7 +123,15 @@ def arguments(argv):
     if rest and not rest[0].startswith("-") and rest[0] not in COMMANDS:
         rest = ["list", "--project", rest[0], *rest[1:]]
     args = parser().parse_args(rest)
-    if args.command in ("pipe", "agent"):
+    if args.command == "mcp":
+        args.db_override = common.db
+        tasks_db, _ = mcp_server.resolve_databases(
+            db_override=common.db,
+            tasks_db=getattr(args, "tasks_db", None),
+            tactical_db=getattr(args, "tactical_db", None),
+        )
+        args.db = tasks_db
+    elif args.command in ("pipe", "agent"):
         args.db = (common.db or os.environ.get("AI_BOARD_TASKS_DB")
                    or os.environ.get("AI_BOARD_PIPE_DB") or pipes.default_db())
     else:
@@ -223,6 +234,12 @@ def main(argv=None):
             installed = distribution.install_zipapp_to(root, source_zipapp=sys.argv[0], create_launcher=use_toolbelt)
             print(installed)
             return 0
+        if args.command == "mcp":
+            return mcp_server.serve_stdio(
+                db_override=getattr(args, "db_override", None),
+                tasks_db=getattr(args, "tasks_db", None),
+                tactical_db=getattr(args, "tactical_db", None),
+            )
         if args.command == "agent":
             print(agent_cli.run(args))
             return 0
