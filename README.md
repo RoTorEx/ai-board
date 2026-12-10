@@ -106,7 +106,7 @@ Use `make desktop` to build a standalone test bundle in `.build` without install
 
 The app opens on the **Projects** menu showing every Hop project that has pipes, along with a compact global summary and **Needs Attention** list (`Blocked` and `Waiting for Review`). Click a project to open its pipes, and use **`‹ Projects`** (`⌘[`) to return. Press `⌘P` or click the sidebar `+` to open any Hop project. Use **Copy Pipe ID** (`P-...`) in the pipe header or **Copy Project ID** in the toolbar to attach agents without pasting long connection prompts.
 
-A pipe can hold connected **Orchestrators** (project-wide or pipe-scoped) and multiple named **Workers**. The **Orchestrators & Workers** panel shows each orchestrator's scope and task count, each worker's live state (`Working`, `Waiting`, `Idle`), and a clickable tree of each worker's assigned tasks, with **Detach** controls for both roles.
+A pipe can hold connected **Orchestrators** (project-wide or pipe-scoped) and multiple named **Workers**. The **Orchestrators & Workers** panel shows each orchestrator's scope and task count, each worker's live telemetry badge (`Running: ...`, `Thinking`, `Waiting`, `Idle`), a collapsible **Live Feed** of sanitized worker thoughts and tool milestones ordered newest-first, and a clickable tree of each worker's assigned tasks, with **Detach** controls for both roles.
 
 **New Task** (`⌘N`) opens a resizable Markdown editor with a one-click **Insert Brief Template** button (`Goal / Constraints / Verify / Report`) and `⌘↩` save. Drafts can be edited or released in one click with **Release to To Do**; unclaimed **To Do** tasks can also be edited in place. When a worker reports `--for-review` or `blocked`, the task surfaces in the sidebar **Needs Attention** switcher, Dock badge, and local notifications. Approve it in one click or use **Request Changes…** to append Markdown review feedback to the brief and route it back to **To Do** or directly to an idle agent. Filter by **Review**, **To Do**, **Active**, **Drafts**, or **Done**, search by `#ID`, title, or brief (`⌘F`), and use context menus to rename/delete idle pipes, delete inactive tasks, or clear completed tasks.
 
@@ -145,8 +145,48 @@ ai-board agent assign A-... "Build verification" "Check the candidate" --request
 ai-board agent tasks A-... "Build verification"
 ai-board agent task A-... 42
 ai-board agent reports A-... "Build verification" --after 0
+ai-board agent peek A-... M-... --after 0 --limit 10
 ai-board agent retry A-... "Build verification" 42.1
 ```
+
+### Live worker visibility (`agent pulse` & `agent peek`)
+
+AI Board tracks incremental worker activity in `tasks.db` (`pipe_members` live telemetry columns plus the bounded `worker_thoughts` table) without worker LLM token cost, without a background polling daemon, and without ever storing raw tool stdout/stderr:
+
+- Client hooks call `ai-board agent pulse --session-id ID --event pre_tool|post_tool|stop [--tool NAME] [--status ok|error] [--journal PATH]`. Non-board sessions exit immediately with zero writes.
+- Orchestrators and operators inspect live progress with `ai-board agent peek [SESSION] <MEMBER_OR_SESSION_OR_TASK> [--after CURSOR] [--limit 10]`. `peek` refreshes incrementally from the worker's client JSONL journal tail (Claude, Codex, Kimi, Qwen, Antigravity — max 64 KB per tail step, stripping all raw tool outputs) and returns `{verdict: "BUSY"|"IDLE"|"UNKNOWN", live_state, active_tool, last_activity_at, seconds_since_update, latest_cursor, thoughts}`.
+- `ai-board agent status` and `ai-board agent reports` also surface each active worker's `live_state`, `active_tool`, and `last_activity_at`.
+
+## Built-in MCP server (`ai-board mcp`)
+
+AI Board ships a zero-dependency, newline-delimited JSON-RPC 2.0 stdio MCP server built directly into the packaged `ai-board` executable:
+
+```sh
+ai-board mcp
+```
+
+It resolves `tasks.db` and `board.db` from `--tasks-db` / `--tactical-db` / `--db`, environment variables (`AI_BOARD_TASKS_DB`, `AI_BOARD_PIPE_DB`, `AI_BOARD_DB`, `AI_BOARD_HOME`), or the active home (`~/.toolbelt/ai-board/` or `~/.ai-board/`). All diagnostics go strictly to `stderr`; `stdout` emits only valid JSON-RPC 2.0 frames and exits `0` on EOF.
+
+Register the stable installed launcher in any MCP-capable client (Claude Code, Codex, Qwen Code, Kimi Code, Antigravity, Cursor):
+
+```json
+{
+  "mcpServers": {
+    "ai-board": {
+      "command": "/Users/<you>/.local/bin/ai-board",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Or point directly at the Toolbelt binary (`~/.toolbelt/ai-board/bin/ai-board` with `["mcp"]`). Never register a temporary build path.
+
+Available MCP tools (all with explicit JSON Schema `inputSchema` and `annotations`):
+
+- **Pipes & Orchestration (`tasks.db`):** `board_bind`, `board_pipe_status`, `board_take`, `board_resume`, `board_report`, `board_assign`, `board_task_update`, `board_reports`
+- **Live Worker Visibility (`tasks.db`):** `board_worker_status`, `board_worker_thoughts`
+- **Tactical Board (`board.db`):** `board_tactical_overview`, `board_tactical_upsert`
 
 To prepare work for later, save it with `--draft` and mark it ready when the instructions are approved. A title is enough to save a draft. Marking it ready requires instructions and puts it at the end of the ready queue. The original task ID stays the same.
 

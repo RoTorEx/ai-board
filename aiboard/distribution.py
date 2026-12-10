@@ -28,10 +28,11 @@ def active_home():
     override = os.environ.get("AI_BOARD_HOME")
     if override and override.strip():
         return Path(override).expanduser().resolve()
-    exe = Path(sys.argv[0]).resolve()
-    root = exe.parent.parent
-    if exe.parent.name == "bin" and (root == toolbelt_home() or root == public_home() or (root / MARKER).is_file()):
-        return root
+    if sys.argv and sys.argv[0] and sys.argv[0] != "-c":
+        exe = Path(sys.argv[0]).resolve()
+        root = exe.parent.parent
+        if exe.parent.name == "bin" and (root == toolbelt_home() or root == public_home() or (root / MARKER).is_file()):
+            return root
     toolbelt = toolbelt_home()
     if (toolbelt / MARKER).is_file() or (toolbelt / "bin/ai-board").is_file():
         return toolbelt
@@ -92,7 +93,7 @@ def source_repository(source):
     if not (source / ".git").exists():
         return ""
     origin = subprocess.run(["git", "-C", source, "remote", "get-url", "origin"],
-                            text=True, capture_output=True)
+                            stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=5)
     match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:)([\w.-]+/[\w.-]+)", origin.stdout.strip())
     return match[1].removesuffix(".git") if match else ""
 
@@ -109,7 +110,8 @@ def update(root):
         raise ValueError("AI Board release repository must be OWNER/REPO")
     def gh(*args):
         return subprocess.run(["gh", "release", *args, "--repo", repo], check=True,
-                              stdout=subprocess.PIPE, text=True, env=dict(os.environ, GH_PROMPT_DISABLED="1")).stdout
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, timeout=60,
+                              env=dict(os.environ, GH_PROMPT_DISABLED="1")).stdout
 
     release = json.loads(gh("view", "--json", "tagName,isDraft,isPrerelease"))
     tag = release["tagName"]
@@ -126,7 +128,8 @@ def update(root):
         if not checksum or checksum[0].lower() != hashlib.sha256(candidate.read_bytes()).hexdigest():
             raise ValueError("AI Board release checksum mismatch")
         candidate.chmod(0o755)
-        version = subprocess.check_output([candidate, "--version"], text=True).strip()
+        version = subprocess.check_output([candidate, "--version"], stdin=subprocess.DEVNULL,
+                                          text=True, timeout=10).strip()
         if version != "ai-board " + tag[1:]:
             raise ValueError("AI Board release version does not match the tag")
         # Make custom roots discoverable before publishing the replacement.

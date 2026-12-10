@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Add event-driven live worker visibility and sanitized thought feeds (`aiboard/worker_telemetry.py`): backward-compatible `tasks.db` migration (`pipe_members` telemetry columns and capped `worker_thoughts` table), fast-path `ai-board agent pulse`, incremental 5-client JSONL tail ingestion (`claude`, `codex`, `kimi`, `qwen`, `antigravity`) stripping raw tool stdout, cursor-based `ai-board agent peek`, enriched `agent status` / `agent reports`, and live status badges + collapsible thought feeds in `AI Board.app`.
+- Add built-in zero-dependency stdio MCP server (`ai-board mcp`, `aiboard/mcp_server.py`) exposing 12 typed tools with explicit JSON schemas and MCP annotations across pipes, live worker visibility, and the tactical board.
+- Refactor Python and Swift codebases along clear DDD boundaries (`aiboard/domain.py`, `desktop/BoardDomain.swift`, `desktop/BoardModel.swift`, `desktop/BoardRosterViews.swift`, `desktop/BoardForms.swift`) and fix subprocess pipe FD leaks, timeout handling, notification baseline resets on DB switch, spurious SQLite rollbacks, and exception-safe transaction cleanup.
+
 ## [0.2.2] - 2026-12-10
 
 - Start the desktop app on a two-level `Projects ↔ Pipes` navigation menu with a clean home overview (global stats and `Needs Attention`) and `⌘[` back navigation.

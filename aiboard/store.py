@@ -11,6 +11,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import distribution
+from .domain import clean_line
 
 
 WARSAW = ZoneInfo("Europe/Warsaw")
@@ -81,7 +82,11 @@ def transaction(db, write=False):
         yield
         db.commit()
     except BaseException:
-        db.rollback()
+        if db.in_transaction:
+            try:
+                db.rollback()
+            except sqlite3.Error:
+                pass
         raise
 
 
@@ -174,9 +179,7 @@ def validate_edge(parent, child):
 
 
 def clean(value, field):
-    if not value or not value.strip() or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in value):
-        raise ValueError(f"{field} must contain printable, non-empty text on one line")
-    return value.strip()
+    return clean_line(value, field)
 
 
 def record(db, item_id, actor, action, summary, at):

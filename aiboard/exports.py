@@ -37,7 +37,7 @@ def publish(db, raw, scope):
         temp = None
     finally:
         if temp is not None:
-            os.unlink(temp)
+            Path(temp).unlink(missing_ok=True)
 
 
 def refresh(db):

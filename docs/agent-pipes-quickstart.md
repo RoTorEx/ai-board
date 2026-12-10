@@ -45,8 +45,26 @@ ai-board agent edit-task "$ORCHESTRATOR" "$PIPE" "$TASK_ID" "Check the candidate
 ai-board agent set-readiness "$ORCHESTRATOR" "$PIPE" "$TASK_ID" ready
 ai-board agent request-changes "$ORCHESTRATOR" "$PIPE" "$TASK_ID" --text "Cover the empty-input case."
 ai-board agent reports "$ORCHESTRATOR" "$PIPE" --after "$CURSOR"
+ai-board agent peek "$ORCHESTRATOR" "$MEMBER_ID" --after "$THOUGHT_CURSOR" --limit 10
 ~~~
 
-Use the task ID returned by **assign**. Keep the same request key when retrying the same assignment. Start the report cursor at zero and carry the returned cursor forward.
+Use the task ID returned by **assign**. Keep the same request key when retrying the same assignment. Start the report and thought cursors at zero and carry each returned cursor forward so you only read newly appended entries.
+
+## Using AI Board via MCP (`ai-board mcp`)
+
+Any MCP-compatible agent client can invoke AI Board directly through typed tools instead of shell flags by registering the installed launcher (`~/.local/bin/ai-board` or `~/.toolbelt/ai-board/bin/ai-board`) with argument `["mcp"]`:
+
+~~~json
+{
+  "mcpServers": {
+    "ai-board": {
+      "command": "/Users/<you>/.local/bin/ai-board",
+      "args": ["mcp"]
+    }
+  }
+}
+~~~
+
+Core MCP tools cover the full pipe lifecycle (`board_bind`, `board_pipe_status`, `board_take`, `board_resume`, `board_report`, `board_assign`, `board_task_update`, `board_reports`), live worker inspection (`board_worker_status`, `board_worker_thoughts`), and the tactical board (`board_tactical_overview`, `board_tactical_upsert`).
 
 Keep the brief in Markdown with **Goal**, **Constraints**, **Verify**, and **Report** sections. Use the CLI's JSON fields for task IDs, statuses, and receipts. See the [brief template and benchmark](benchmarks/agent-handoff-2026-12-08/report.md#recommended-handoff-format) and the [full CLI reference](../README.md#agent-cli).
