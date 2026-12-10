@@ -71,6 +71,7 @@ def add_parser(commands):
     input_options(assign)
     add_draft_parsers(actions)
     add_detach_parser(actions)
+    actions.add_parser("detach-orchestrator", help="disconnect an orchestrator session").add_argument("session")
     actions.add_parser("attach", help="join a pipe and get worker instructions").add_argument("worker")
     pick = actions.add_parser("claim", help="claim one task or return JSON null")
     pick.add_argument("worker")
@@ -163,6 +164,8 @@ def run(db, args):
         result = pipes.delete_task(db, args.pipe, args.task)
     elif action == "detach-agent":
         result = pipes.detach_member(db, args.pipe, args.agent)
+    elif action == "detach-orchestrator":
+        result = pipes.detach_orchestrator(db, args.session)
     elif action == "claim":
         result = claim_with_signals(db, args.worker, args.wait)
     elif action == "current":

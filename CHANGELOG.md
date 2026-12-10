@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Start the desktop app on a two-level `Projects ↔ Pipes` navigation menu with a clean home overview (global stats and `Needs Attention`) and `⌘[` back navigation.
+- Replace long inline connection prompts in the desktop UI with one-click `Copy Pipe ID` (`P-...`) and `Copy Project ID` buttons.
+- Support `ai-board agent bind --pipe P-... --role worker|orchestrator`, enforce pipe isolation for pipe-scoped orchestrators, and add `pipe detach-orchestrator`.
+- Display connected **Orchestrators & Workers** in each pipe with each worker's assigned task tree (`#ID · Title · Status`) and scope badges (`Project` / `Pipe`) for orchestrators.
+
 ## [0.2.1] - 2026-12-09
 
 - Store default databases directly inside the active runtime home (`~/.toolbelt/ai-board/tasks.db` and `board.db` on Toolbelt installs, or `~/.ai-board/tasks.db` and `board.db` by default) instead of `~/.local/state/ai-board/`.

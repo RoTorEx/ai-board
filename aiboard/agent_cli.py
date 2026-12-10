@@ -21,6 +21,9 @@ def add_parser(commands):
     role = bind.add_mutually_exclusive_group(required=True)
     role.add_argument("--worker", help="worker invitation from the intended pipe")
     role.add_argument("--project", help="Hop project key or unambiguous name")
+    role.add_argument("--pipe", help="pipe ID (P-...) to bind as a worker or orchestrator")
+    bind.add_argument("--role", choices=("worker", "orchestrator"),
+                      help="role when binding with --pipe (default: worker)")
     bind.add_argument("--checkout", type=Path, help="worker checkout, defaults to the current directory")
     bind.add_argument("--vendor", help="agent vendor or client, for example Codex")
     bind.add_argument("--session-name", help="name of the terminal session")
@@ -127,35 +130,55 @@ def bind(db, database, args):
             raise ValueError("provide both --vendor and --session-name for a named session")
         identity = (clean(args.vendor, "vendor"), clean(args.session_name, "session name"),
                     clean(args.session_id if args.session_id is not None else handle, "session ID"))
-    if args.worker:
-        pipe = pipes.get_worker(db, args.worker, attached=False)
+
+    invitation = args.worker
+    target_pipe = None
+    if args.pipe:
+        target_pipe = pipes.get_pipe(db, args.pipe)
+        selected_role = args.role or "worker"
+        if selected_role == "worker":
+            invitation = target_pipe["worker"]
+    elif args.role is not None:
+        if args.worker and args.role != "worker":
+            raise ValueError("--worker can only bind a worker role")
+        if args.project and args.role != "orchestrator":
+            raise ValueError("--project can only bind an orchestrator role")
+
+    is_worker = invitation is not None
+    if is_worker:
+        pipe = pipes.get_worker(db, invitation, attached=False)
         if pipe["member_id"] is not None:
             raise ValueError("use the pipe invitation to bind a session")
         project = project_for(db, pipe["project"])
         if not project["available"]:
             raise ValueError("the worker project checkout is unavailable in Hop")
         checkout, git_root = checked_checkout(project["path"], args.checkout or Path.cwd())
-        scope = dict(project=project["id"], worker=args.worker, pipe=pipe["id"], checkout=str(checkout),
+        scope = dict(project=project["id"], worker=invitation, pipe=pipe["id"], checkout=str(checkout),
                      checkout_id=file_identity(checkout), git_root=str(git_root) if git_root else None)
     else:
         if args.checkout is not None:
             raise ValueError("--checkout is for worker bindings")
-        project = project_for(db, args.project)
-        scope = dict(project=project["id"])
+        project = project_for(db, target_pipe["project"] if target_pipe is not None else args.project)
+        scope = dict(project=project["id"], role="orchestrator", attached_at=utcstamp())
+        if target_pipe is not None:
+            scope["pipe"] = target_pipe["id"]
     if identity:
         scope["author"] = pipes.session_label(*identity)
-    with pipes.task_write(db) if args.worker and identity else transaction(db, write=True):
-        if args.worker:
+        scope["vendor"], scope["session_name"], scope["session_id"] = identity
+    with pipes.task_write(db) if is_worker and identity else transaction(db, write=True):
+        if is_worker:
             if identity:
-                scope["worker"] = pipes.attach_member(db, args.worker, *identity)
+                scope["worker"] = pipes.attach_member(db, invitation, *identity)
             else:
-                pipes.attach_worker(db, args.worker)
+                pipes.attach_worker(db, invitation)
         db.execute("CREATE TABLE IF NOT EXISTS agent_bindings (session TEXT PRIMARY KEY NOT NULL, scope TEXT NOT NULL)")
         db.execute("INSERT INTO agent_bindings VALUES (?,?)", (handle, json.dumps(dict(
             database=file_identity(database), **scope))))
     result = dict(session=handle, project=project["id"])
-    if args.worker:
-        result.update(pipe=pipe["name"], checkout=scope["checkout"])
+    if is_worker:
+        result.update(pipe=pipe["name"], pipe_id=pipe["id"], checkout=scope["checkout"])
+    elif target_pipe is not None:
+        result.update(pipe=target_pipe["name"], pipe_id=target_pipe["id"])
     if identity:
         result.update(author=scope["author"])
     return result
@@ -170,20 +193,22 @@ def read_binding(db, database, handle):
     if row is None:
         raise ValueError("no binding for this session in this database")
     scope = json.loads(row["scope"])
+    if scope.get("detached_at"):
+        raise ValueError("this agent session has been detached")
     if scope["database"] != file_identity(database):
         raise ValueError("this agent session belongs to a different database")
     return scope
 
 
 def resolve_pipe(db, scope, selector):
-    worker_pipe = scope.get("pipe")
-    if worker_pipe is not None and selector is None:
-        return worker_pipe
+    bound_pipe = scope.get("pipe")
+    if bound_pipe is not None and selector is None:
+        return bound_pipe
     if selector is None:
         raise ValueError("choose a pipe in the bound project")
     row = db.execute("SELECT id FROM pipes WHERE project=? AND (id=? OR name=?) ORDER BY id=? DESC LIMIT 1",
                      (scope["project"], selector, selector, selector)).fetchone()
-    if row is None or worker_pipe is not None and row["id"] != worker_pipe:
+    if row is None or bound_pipe is not None and row["id"] != bound_pipe:
         raise ValueError("that pipe is outside this agent binding")
     return row["id"]
 
@@ -212,9 +237,11 @@ def received_task(task):
 def status(db, scope):
     rows = pipes.overview(db, scope["project"], None)["pipes"]
     if "worker" not in scope:
+        bound_pipe = scope.get("pipe")
+        filtered = [row for row in rows if bound_pipe is None or row["id"] == bound_pipe]
         return [dict(id=row["id"], name=row["name"], drafts=row["drafts"], queued=row["queued"], running=row["running"],
                      waiting_review=row["waiting_review"], review=row["review"], blocked=row["blocked"],
-                     done=row["done"], waiting=row["waiting"], attached=bool(row["attached_at"])) for row in rows]
+                     done=row["done"], waiting=row["waiting"], attached=bool(row["attached_at"])) for row in filtered]
     row = next(row for row in rows if row["id"] == scope["pipe"])
     worker = pipes.get_worker(db, scope["worker"])
     busy = pipes.current(db, scope["worker"]) is not None
@@ -234,11 +261,13 @@ def task_page(db, pipe, args, *, include_drafts):
 
 
 def task_detail(db, scope, task):
+    bound_pipe = scope.get("pipe")
+    hide_drafts = "worker" in scope
     row = db.execute("""
         SELECT t.*, p.name AS pipe
         FROM pipe_tasks t JOIN pipes p ON p.id=t.pipe_id
-        WHERE t.id=? AND p.project=? AND (? IS NULL OR (p.id=? AND t.status!='draft'))""",
-        (task, scope["project"], scope.get("pipe"), scope.get("pipe"))).fetchone()
+        WHERE t.id=? AND p.project=? AND (? IS NULL OR p.id=?) AND (NOT ? OR t.status!='draft')""",
+        (task, scope["project"], bound_pipe, bound_pipe, hide_drafts)).fetchone()
     if row is None:
         raise ValueError("that task is outside this agent binding")
     result = {key: row[key] for key in ("id", "pipe", "title", "body", "status", "attempt")}

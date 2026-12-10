@@ -218,6 +218,22 @@ def attach_member(db, invitation, vendor, name, session_id):
     return member
 
 
+def detach_orchestrator(db, session):
+    with transaction(db, write=True):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_bindings'").fetchone():
+            raise ValueError("unknown orchestrator session")
+        row = db.execute("SELECT scope FROM agent_bindings WHERE session=?", (session,)).fetchone()
+        if row is None:
+            raise ValueError("unknown orchestrator session")
+        scope = json.loads(row["scope"])
+        if "worker" in scope:
+            raise ValueError("use detach-agent for a worker session")
+        if not scope.get("detached_at"):
+            scope["detached_at"] = utcstamp()
+            db.execute("UPDATE agent_bindings SET scope=? WHERE session=?", (json.dumps(scope), session))
+    return dict(session=session, detached=True)
+
+
 def detach_member(db, pipe, member):
     with transaction(db, write=True):
         row = get_worker(db, member)

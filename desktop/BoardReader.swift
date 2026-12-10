@@ -109,7 +109,8 @@ final class BoardReader {
         let named = try columns.contains("member_id") && !query(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pipe_members'", map: { $0.int(0) }
         ).isEmpty
-        let summaries = try pipes(in: selection.project, named: named, now: now)
+        let summaries = try selection.project.map { try pipes(in: $0, named: named, now: now) } ?? []
+        let projectOrchestrators = try selection.project.map { try orchestrators(in: $0, pipeId: nil, columns: columns) } ?? []
         let activity = try projectActivities()
         let attention = try attentionItems()
         let detail = try selection.pipe.flatMap { id -> PipeDetail? in
@@ -117,6 +118,7 @@ final class BoardReader {
             return try pipeDetail(id, selection: selection, columns: columns, named: named, now: now)
         }
         let result = ProjectSnapshot(pipes: summaries.map(\.pipe), detail: detail,
+                                     projectOrchestrators: projectOrchestrators,
                                      activity: activity, attention: attention)
         try execute("COMMIT")
         cache = CachedSnapshot(selection: selection, version: version,
@@ -150,12 +152,14 @@ final class BoardReader {
                    COUNT(CASE WHEN t.status='waiting_review' THEN 1 END),
                    COUNT(CASE WHEN t.status='blocked' THEN 1 END),
                    COUNT(CASE WHEN t.status='running' THEN 1 END),
-                   COUNT(CASE WHEN t.status='queued' THEN 1 END)
+                   COUNT(CASE WHEN t.status='queued' THEN 1 END),
+                   COUNT(CASE WHEN t.status='draft' THEN 1 END)
             FROM pipes p LEFT JOIN pipe_tasks t ON t.pipe_id=p.id
             GROUP BY p.project
             """) { row in
                 (row.string(0), ProjectActivity(pipes: row.int(1), waitingReview: row.int(2),
-                                                blocked: row.int(3), running: row.int(4), queued: row.int(5)))
+                                                blocked: row.int(3), running: row.int(4),
+                                                queued: row.int(5), drafts: row.int(6)))
             }
         return Dictionary(uniqueKeysWithValues: rows)
     }
@@ -281,25 +285,100 @@ final class BoardReader {
                          agentId: row.text(6), agent: row.text(7), reportCount: row.int(8))
             }
         let visible = Array(tasks.prefix(selection.taskLimit))
+        var memberTasks: [String: [MemberTask]] = [:]
+        if named {
+            let assignedRows = try query("""
+                SELECT member_id, id, title, status FROM pipe_tasks
+                WHERE pipe_id=? AND member_id IS NOT NULL AND status != 'done'
+                ORDER BY CASE status
+                    WHEN 'running' THEN 0
+                    WHEN 'blocked' THEN 1
+                    WHEN 'waiting_review' THEN 2
+                    WHEN 'review' THEN 3
+                    ELSE 4
+                END, id DESC
+                """, [.text(id)]) { row in
+                    (row.string(0), MemberTask(id: row.int(1), title: row.string(2), status: row.string(3)))
+                }
+            for (memberId, task) in assignedRows {
+                memberTasks[memberId, default: []].append(task)
+            }
+        }
         let members: [PipeMember] = named ? try query("""
             SELECT m.id, \(label), m.vendor, m.session_name, m.session_id, m.waiting_until,
                    (SELECT t.id FROM pipe_tasks t WHERE t.member_id=m.id AND t.status='running' LIMIT 1),
                    (SELECT t.title FROM pipe_tasks t WHERE t.member_id=m.id AND t.status='running' LIMIT 1)
             FROM pipe_members m WHERE m.pipe_id=? AND m.detached_at IS NULL ORDER BY m.attached_at, m.id
             """, [.text(id)]) { row in
+                let memberId = row.string(0)
                 let waiting = row.text(5).flatMap(timestamps.date(from:)).map { $0 > now } ?? false
                 let taskId = row.optionalInt(6)
-                return PipeMember(id: row.string(0), label: row.string(1), vendor: row.string(2),
+                return PipeMember(id: memberId, label: row.string(1), vendor: row.string(2),
                                   sessionName: row.string(3), sessionId: row.string(4),
                                   busy: taskId != nil, waiting: waiting,
-                                  currentTaskId: taskId, currentTaskTitle: row.text(7))
+                                  currentTaskId: taskId, currentTaskTitle: row.text(7),
+                                  tasks: memberTasks[memberId] ?? [])
             } : []
+        let pipeOrchestrators = try selection.project.map {
+            try orchestrators(in: $0, pipeId: id, columns: columns)
+        } ?? []
         let expanded = try visible.first { $0.id == selection.expandedTask }.map {
             try taskContent($0.id, in: id, reportLimit: selection.reportLimit)
         }
         return PipeDetail(id: id, worker: worker, filter: selection.filter, search: selection.search,
                           tasks: visible, hasMoreTasks: tasks.count > visible.count,
-                          members: members, expanded: expanded)
+                          orchestrators: pipeOrchestrators, members: members, expanded: expanded)
+    }
+
+    private func orchestrators(in project: String, pipeId: String?, columns: Set<String>) throws -> [PipeOrchestrator] {
+        let hasBindings = try !query(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_bindings'", map: { $0.int(0) }
+        ).isEmpty
+        guard hasBindings else { return [] }
+        var authoredCounts: [String: Int] = [:]
+        if let pipeId, columns.contains("created_by") {
+            let rows = try query("""
+                SELECT created_by, COUNT(*) FROM pipe_tasks
+                WHERE pipe_id=? AND created_by IS NOT NULL GROUP BY created_by
+                """, [.text(pipeId)]) { row in
+                    (row.string(0), row.int(1))
+                }
+            authoredCounts = Dictionary(uniqueKeysWithValues: rows)
+        }
+        let rows = try query("SELECT session, scope FROM agent_bindings ORDER BY rowid DESC") { row in
+            (row.string(0), row.string(1))
+        }
+        var results: [PipeOrchestrator] = []
+        for (session, rawScope) in rows {
+            guard let data = rawScope.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  object["worker"] == nil,
+                  object["detached_at"] == nil,
+                  (object["project"] as? String) == project else { continue }
+            let scopePipe = object["pipe"] as? String
+            if let pipeId, let scopePipe, scopePipe != pipeId { continue }
+            let author = (object["author"] as? String) ?? "Unknown vendor (Unnamed session) | \(session)"
+            let vendor = (object["vendor"] as? String) ?? Self.parsedVendor(from: author) ?? "Orchestrator"
+            let sessionName = (object["session_name"] as? String) ?? Self.parsedName(from: author) ?? session
+            let sessionId = (object["session_id"] as? String) ?? session
+            results.append(PipeOrchestrator(id: session, vendor: vendor, sessionName: sessionName,
+                                            sessionId: sessionId, scopePipeId: scopePipe,
+                                            author: author, authoredTasks: authoredCounts[author] ?? 0))
+        }
+        return results
+    }
+
+    private static func parsedVendor(from author: String) -> String? {
+        guard let paren = author.firstIndex(of: "(") else { return nil }
+        let vendor = author[..<paren].trimmingCharacters(in: .whitespaces)
+        return vendor.isEmpty ? nil : vendor
+    }
+
+    private static func parsedName(from author: String) -> String? {
+        guard let open = author.firstIndex(of: "("),
+              let close = author.firstIndex(of: ")"), open < close else { return nil }
+        let name = author[author.index(after: open)..<close].trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : name
     }
 
     private func taskContent(_ id: Int, in pipe: String, reportLimit: Int) throws -> TaskContent {

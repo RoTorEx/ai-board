@@ -237,8 +237,10 @@ struct ProjectActivity: Equatable {
     let blocked: Int
     let running: Int
     let queued: Int
+    let drafts: Int
 
     var attentionCount: Int { waitingReview + blocked }
+    var activeCount: Int { running + queued }
     var hasActivity: Bool { pipes > 0 }
 }
 
@@ -349,6 +351,32 @@ struct PipeTask: Identifiable, Equatable {
     }
 }
 
+struct MemberTask: Identifiable, Equatable {
+    let id: Int
+    let title: String
+    let status: String
+
+    var statusLabel: String {
+        switch status {
+        case "running": return "In Progress"
+        case "waiting_review": return "Waiting for Review"
+        default: return status.capitalized
+        }
+    }
+}
+
+struct PipeOrchestrator: Identifiable, Equatable {
+    let id: String
+    let vendor: String
+    let sessionName: String
+    let sessionId: String
+    let scopePipeId: String?
+    let author: String
+    let authoredTasks: Int
+
+    var isProjectScoped: Bool { scopePipeId == nil }
+}
+
 struct PipeMember: Identifiable, Equatable {
     let id: String
     let label: String
@@ -359,6 +387,7 @@ struct PipeMember: Identifiable, Equatable {
     let waiting: Bool
     let currentTaskId: Int?
     let currentTaskTitle: String?
+    let tasks: [MemberTask]
 }
 
 struct PipeReport: Identifiable, Equatable {
@@ -408,7 +437,7 @@ enum TaskFilter: String, Hashable, CaseIterable {
 }
 
 struct BoardSelection: Equatable {
-    let project: String
+    let project: String?
     let pipe: String?
     let filter: TaskFilter
     let search: String
@@ -416,7 +445,7 @@ struct BoardSelection: Equatable {
     let expandedTask: Int?
     let reportLimit: Int
 
-    init(project: String, pipe: String?, filter: TaskFilter, search: String = "",
+    init(project: String?, pipe: String?, filter: TaskFilter, search: String = "",
          taskLimit: Int, expandedTask: Int?, reportLimit: Int) {
         self.project = project
         self.pipe = pipe
@@ -442,6 +471,7 @@ struct PipeDetail: Equatable {
     let search: String
     let tasks: [PipeTask]
     let hasMoreTasks: Bool
+    let orchestrators: [PipeOrchestrator]
     let members: [PipeMember]
     let expanded: TaskContent?
 }
@@ -449,10 +479,11 @@ struct PipeDetail: Equatable {
 struct ProjectSnapshot: Equatable {
     let pipes: [ProjectPipe]
     let detail: PipeDetail?
+    let projectOrchestrators: [PipeOrchestrator]
     let activity: [String: ProjectActivity]
     let attention: [AttentionItem]
 
-    static let empty = ProjectSnapshot(pipes: [], detail: nil, activity: [:], attention: [])
+    static let empty = ProjectSnapshot(pipes: [], detail: nil, projectOrchestrators: [], activity: [:], attention: [])
 }
 
 struct CreatedPipe: Decodable {

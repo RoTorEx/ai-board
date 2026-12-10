@@ -4,12 +4,14 @@ Use a pipe to hand off a task to one or more local agent sessions and receive th
 
 ## Set up the handoff
 
-1. Open **AI Board**, choose a Hop project (`⌘P`), and select **New Pipe** (`⇧⌘N`). The app remembers your last project and pipe.
-2. Select **Attach Agent**. Pick a vendor preset, enter a recognizable terminal session name, and add its session ID if available. Copy the connection prompt and submit it in the intended agent session (or drag the button into that session's input).
-3. Keep the returned AI Board session handle in that agent's context. Reuse the connection prompt's CLI and database when calling the board. The worker runs from its bound checkout.
+1. Open **AI Board** to see your active **Projects** and global summary. Click a project (or press `⌘P` to open another Hop project) and select **New Pipe** (`⇧⌘N`). Return to the project list anytime with **`‹ Projects`** (`⌘[`).
+2. Click **Copy Pipe ID** (`P-...`) in the pipe header (or **Copy Project ID** in the toolbar for a project-wide orchestrator) and bind the intended agent session:
+   - Worker: `ai-board agent bind --pipe P-... --role worker --vendor Codex --session-name "Backend"`
+   - Orchestrator: `ai-board agent bind --pipe P-... --role orchestrator --vendor Claude --session-name "Lead"`
+3. Keep the returned AI Board session handle (`A-...`) in that agent's context. Both roles appear in the pipe's **Orchestrators & Workers** tree.
 4. Create a **New Task** (`⌘N`), optionally click **Insert Brief Template**, write the brief, and save with `⌘↩` (either as a **Draft** or directly into **To Do**). Release any draft in one click with **Release to To Do**.
-5. Use **Nudge** in the pipe header or agent roster to copy a short wake-up message for an idle terminal session. If several agents share a pipe and one should take a task directly, select **In Progress → session name** (an actively waiting worker picks it up immediately; an idle session can run **resume**).
-6. When a task enters **Waiting for Review** or **Blocked**, it surfaces in the **Needs Attention** list and Dock badge. Click **Approve** to mark it done, or **Request Changes…** to append Markdown review feedback to the brief and route it back to **To Do** or directly to an idle agent.
+5. To target a specific idle worker on a shared pipe, select **In Progress → session name** on the task card (an actively waiting worker picks it up immediately; an idle session can run **resume**).
+6. When a task enters **Waiting for Review** or **Blocked**, it surfaces in **Needs Attention** and the Dock badge. Click **Approve** to mark it done, or **Request Changes…** to append Markdown review feedback to the brief and route it back to **To Do** or directly to an idle worker.
 
 Open the task title to read its Markdown brief and reports. Filter by **Review**, **To Do**, **Active**, **Drafts**, or **Done**, or search by `#ID`, title, or brief text (`⌘F`). Use the pipe context menu to rename/delete idle pipes or clear completed tasks.
 

@@ -4,7 +4,6 @@ import UserNotifications
 
 private enum BoardPreferences {
     private static let defaults = UserDefaults.standard
-    private static let lastProjectKey = "aiboard.lastProject"
     private static let lastPipesKey = "aiboard.lastPipes"
     private static let lastVendorKey = "aiboard.lastVendor"
     private static let defaultReadyKey = "aiboard.defaultTaskReady"
@@ -19,11 +18,6 @@ private enum BoardPreferences {
     static var customDatabases: [String] {
         get { defaults.stringArray(forKey: customDatabasesKey) ?? [] }
         set { defaults.set(newValue, forKey: customDatabasesKey) }
-    }
-
-    static var lastProject: String? {
-        get { defaults.string(forKey: lastProjectKey) }
-        set { defaults.set(newValue, forKey: lastProjectKey) }
     }
 
     static func lastPipe(for project: String) -> String? {
@@ -154,10 +148,24 @@ final class BoardModel: ObservableObject {
 
     var pipe: ProjectPipe? { snapshot?.pipes.first { $0.id == pipeId } }
     var detail: PipeDetail? { snapshot?.detail.flatMap { $0.id == pipeId ? $0 : nil } }
-    var selection: BoardSelection? {
-        project.map {
-            BoardSelection(project: $0.id, pipe: pipeId, filter: taskFilter, search: searchQuery,
-                           taskLimit: taskLimit, expandedTask: expandedTask, reportLimit: reportLimit)
+    var selection: BoardSelection {
+        BoardSelection(project: project?.id, pipe: pipeId, filter: taskFilter, search: searchQuery,
+                       taskLimit: taskLimit, expandedTask: expandedTask, reportLimit: reportLimit)
+    }
+
+    var projectsWithPipes: [Project] {
+        let activity = snapshot?.activity ?? [:]
+        return projects.filter { (activity[$0.id]?.pipes ?? 0) > 0 }.sorted { lhs, rhs in
+            let la = activity[lhs.id]
+            let ra = activity[rhs.id]
+            let lAtt = la?.attentionCount ?? 0
+            let rAtt = ra?.attentionCount ?? 0
+            if lAtt != rAtt { return lAtt > rAtt }
+            let lAct = la?.activeCount ?? 0
+            let rAct = ra?.activeCount ?? 0
+            if lAct != rAct { return lAct > rAct }
+            if lhs.scope != rhs.scope { return lhs.scope < rhs.scope }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
     }
 
@@ -171,14 +179,8 @@ final class BoardModel: ObservableObject {
             if let current = project {
                 self.project = projects.first { $0.id == current.id }
                 if self.project == nil {
-                    snapshot = nil
                     pipeId = nil
                 }
-            } else if let savedId = BoardPreferences.lastProject,
-                      let restored = projects.first(where: { $0.id == savedId }) {
-                select(restored)
-            } else if projects.count == 1 {
-                select(projects[0])
             }
         } catch {
             catalogError = error.localizedDescription
@@ -209,12 +211,22 @@ final class BoardModel: ObservableObject {
         }
         await client.selectDatabase(normalized)
         databasePath = normalized
+        project = nil
         snapshot = nil
         pipeId = nil
         expandedTask = nil
         refreshError = nil
         await loadProjects()
         await refresh()
+    }
+
+    func goHome() {
+        project = nil
+        pipeId = nil
+        expandedTask = nil
+        searchQuery = ""
+        taskFilter = .all
+        refreshError = nil
     }
 
     func installCLI(toToolbelt: Bool) async throws -> String {
@@ -230,7 +242,6 @@ final class BoardModel: ObservableObject {
             }
             return
         }
-        BoardPreferences.lastProject = project.id
         snapshot = nil
         refreshError = nil
         self.project = project
@@ -255,13 +266,15 @@ final class BoardModel: ObservableObject {
     }
 
     func refresh() async {
-        guard let selection else { return }
+        let selection = self.selection
         do {
             let result = try await client.snapshot(selection)
             guard !Task.isCancelled, self.selection == selection else { return }
             if snapshot != result { snapshot = result }
             BoardNotifier.shared.observe(result.attention)
-            if pipe == nil, pipeId != result.pipes.first?.id { pipeId = result.pipes.first?.id }
+            if selection.project != nil, pipe == nil, pipeId != result.pipes.first?.id {
+                pipeId = result.pipes.first?.id
+            }
             if refreshError != nil { refreshError = nil }
         } catch {
             guard !Task.isCancelled, self.selection == selection else { return }
@@ -337,6 +350,11 @@ final class BoardModel: ObservableObject {
         _ = try await client.run(args)
         await refresh()
     }
+
+    func detachOrchestrator(_ orchestrator: PipeOrchestrator) async throws {
+        _ = try await client.run(["detach-orchestrator", orchestrator.id])
+        await refresh()
+    }
 }
 
 @MainActor
@@ -346,7 +364,7 @@ struct BoardView: View {
     @State private var choosingProject = false
     @State private var choosingDatabase = false
     @State private var showingSettings = false
-    @State private var connectionMode: ConnectionMode?
+    @State private var agentsExpanded = true
     @State private var form: BoardForm?
     @State private var reviewTarget: ReviewTarget?
     @State private var pendingDelete: DeleteConfirmation?
@@ -382,9 +400,8 @@ struct BoardView: View {
                 Button {
                     choosingProject.toggle()
                 } label: {
-                    HStack(spacing: 6) {
-                        Label(model.project?.name ?? "Choose Project", systemImage: "square.grid.2x2")
-                            .labelStyle(.titleAndIcon)
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.grid.2x2")
                         if let total = totalAttentionCount, total > 0 {
                             Text("\(total)")
                                 .font(.caption2.weight(.semibold))
@@ -396,8 +413,8 @@ struct BoardView: View {
                     }
                 }
                 .keyboardShortcut("p", modifiers: .command)
-                .accessibilityLabel("Choose Project")
-                .help("Choose a Hop project (⌘P)")
+                .accessibilityLabel("Browse Hop Projects")
+                .help("Browse all Hop projects (⌘P)")
                 .popover(isPresented: $choosingProject, arrowEdge: .bottom) {
                     ProjectPicker(projects: model.projects,
                                   activity: model.snapshot?.activity ?? [:],
@@ -413,23 +430,12 @@ struct BoardView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 if let project = model.project {
-                    Menu {
-                        Button("Copy Orchestrator Prompt (Quick)") {
-                            copy(model.client.coordinatorPrompt(project.id, databasePath: model.databasePath,
-                                                                preferredCLI: model.preferredCLIForPrompts),
-                                 label: "Orchestrator prompt copied")
-                        }
-                        Button("Configure Orchestrator Session…") {
-                            connectionMode = .orchestrator(project)
-                        }
+                    Button {
+                        copy(project.id, label: "Copied project ID: \(project.id)")
                     } label: {
-                        Label("Orchestrator", systemImage: "person.2")
-                    } primaryAction: {
-                        copy(model.client.coordinatorPrompt(project.id, databasePath: model.databasePath,
-                                                            preferredCLI: model.preferredCLIForPrompts),
-                             label: "Orchestrator prompt copied")
+                        Label("Copy Project ID", systemImage: "doc.on.doc")
                     }
-                    .help("Click to copy orchestrator prompt, or open menu to specify session details")
+                    .help("Copy Hop project key (\(project.id)) for board-orchestrator")
                 }
             }
         }
@@ -443,7 +449,7 @@ struct BoardView: View {
             await model.loadProjects()
         }
         .task(id: RefreshSelection(database: model.databasePath, selection: model.selection, visible: scenePhase != .background)) {
-            guard model.selection != nil, scenePhase != .background else { return }
+            guard scenePhase != .background else { return }
             while !Task.isCancelled {
                 await model.refresh()
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -465,20 +471,6 @@ struct BoardView: View {
                 case .editTask(let pipe, let task, _):
                     try await model.editTask(task, title: title, body: body, in: pipe)
                     showToast("Updated task #\(task.id)")
-                }
-            }
-        }
-        .sheet(item: $connectionMode) { mode in
-            AgentConnectionSheet(mode: mode) { vendor, name, sessionID in
-                switch mode {
-                case .worker(let project, let worker):
-                    copy(model.client.workerPrompt(worker, project: project, databasePath: model.databasePath,
-                                                   preferredCLI: model.preferredCLIForPrompts, vendor: vendor,
-                                                   name: name, sessionID: sessionID), label: "Agent prompt copied")
-                case .orchestrator(let project):
-                    copy(model.client.coordinatorPrompt(project.id, databasePath: model.databasePath,
-                                                        preferredCLI: model.preferredCLIForPrompts, vendor: vendor,
-                                                        name: name, sessionID: sessionID), label: "Orchestrator prompt copied")
                 }
             }
         }
@@ -513,49 +505,11 @@ struct BoardView: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            if let attention = model.snapshot?.attention, !attention.isEmpty {
-                attentionSection(attention)
-                Divider()
+            if let project = model.project {
+                projectPipesSidebar(project)
+            } else {
+                projectsHomeSidebar
             }
-            HStack {
-                Text("Pipes").font(.headline)
-                Spacer()
-                Button {
-                    if let project = model.project { form = .pipe(project) }
-                } label: {
-                    Label("New Pipe", systemImage: "plus").labelStyle(.iconOnly)
-                }
-                .buttonStyle(.borderless)
-                .keyboardShortcut("n", modifiers: [.command, .shift])
-                .help("New Pipe (⇧⌘N)")
-                .disabled(model.project?.available != true)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 44)
-            List(selection: $model.pipeId) {
-                ForEach(model.snapshot?.pipes ?? []) { pipe in
-                    sidebarPipeRow(pipe)
-                        .tag(pipe.id)
-                        .contextMenu {
-                            Button("Rename Pipe…") { form = .renamePipe(pipe) }
-                            Button("Copy Nudge") {
-                                copy(model.client.nudgePrompt(pipeName: pipe.name), label: "Nudge copied")
-                            }
-                            if pipe.done > 0 {
-                                Divider()
-                                Button("Clear Done Tasks (\(pipe.done))…", role: .destructive) {
-                                    pendingDelete = .clearDone(pipe)
-                                }
-                            }
-                            Divider()
-                            Button("Delete Pipe…", role: .destructive) {
-                                pendingDelete = .pipe(pipe)
-                            }
-                            .disabled(pipe.running > 0)
-                        }
-                }
-            }
-            .listStyle(.sidebar)
             Divider()
             Button {
                 choosingDatabase.toggle()
@@ -622,49 +576,165 @@ struct BoardView: View {
         .background(.regularMaterial)
     }
 
-    private func attentionSection(_ items: [AttentionItem]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "bell.badge.fill").foregroundStyle(.orange).font(.caption)
-                Text("Needs Attention (\(items.count))")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+    private var projectsHomeSidebar: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Projects").font(.headline)
                 Spacer()
+                Button {
+                    choosingProject = true
+                } label: {
+                    Label("Open Hop Project", systemImage: "plus").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.borderless)
+                .help("Open or add a Hop project (⌘P)")
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(items.prefix(6)) { item in
+            .padding(.horizontal, 14)
+            .frame(height: 44)
+            if model.projectsWithPipes.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("No projects with pipes yet.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Button("Choose Hop Project…") { choosingProject = true }
+                        .controlSize(.small)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                List {
+                    ForEach(model.projectsWithPipes) { project in
+                        let summary = model.snapshot?.activity[project.id]
                         Button {
-                            model.jumpTo(item)
+                            model.select(project)
                         } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Circle()
-                                    .fill(item.status == "blocked" ? Color.red : Color.purple)
-                                    .frame(width: 6, height: 6)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text("#\(item.id) \(item.title)")
-                                        .font(.caption.weight(.medium))
-                                        .lineLimit(1)
-                                    Text("\(item.project.split(separator: "/").last.map(String.init) ?? item.project) · \(item.pipeName)")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 4)
-                            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
-                            .contentShape(Rectangle())
+                            sidebarProjectRow(project, summary: summary)
                         }
                         .buttonStyle(.plain)
                     }
                 }
+                .listStyle(.sidebar)
             }
-            .frame(maxHeight: 150)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+    }
+
+    private func projectPipesSidebar(_ project: Project) -> some View {
+        let otherAttention = (model.snapshot?.attention ?? []).filter { $0.project != project.id }.count
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Button {
+                    model.goHome()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left").font(.caption.weight(.semibold))
+                        Text("Projects").font(.callout.weight(.medium))
+                        if otherAttention > 0 {
+                            miniCountBadge("\(otherAttention)", color: .orange)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .keyboardShortcut("[", modifiers: .command)
+                .help("Back to Projects (⌘[)")
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
+
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(project.name).font(.headline).lineLimit(1)
+                    Text(project.available ? project.scope.capitalized : "Unavailable")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    form = .pipe(project)
+                } label: {
+                    Label("New Pipe", systemImage: "plus").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.borderless)
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .help("New Pipe (⇧⌘N)")
+                .disabled(!project.available)
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
+            Divider()
+            List(selection: $model.pipeId) {
+                ForEach(model.snapshot?.pipes ?? []) { pipe in
+                    sidebarPipeRow(pipe)
+                        .tag(pipe.id)
+                        .contextMenu {
+                            Button("Copy Pipe ID") {
+                                copy(pipe.id, label: "Copied Pipe ID: \(pipe.id)")
+                            }
+                            Button("Rename Pipe…") { form = .renamePipe(pipe) }
+                            if pipe.done > 0 {
+                                Divider()
+                                Button("Clear Done Tasks (\(pipe.done))…", role: .destructive) {
+                                    pendingDelete = .clearDone(pipe)
+                                }
+                            }
+                            Divider()
+                            Button("Delete Pipe…", role: .destructive) {
+                                pendingDelete = .pipe(pipe)
+                            }
+                            .disabled(pipe.running > 0)
+                        }
+                }
+            }
+            .listStyle(.sidebar)
+        }
+    }
+
+    private func sidebarProjectRow(_ project: Project, summary: ProjectActivity?) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(projectIndicatorColor(summary))
+                    .frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+                Text(project.name).fontWeight(.medium).lineLimit(1)
+                Spacer(minLength: 4)
+                if let rev = summary?.waitingReview, rev > 0 {
+                    miniCountBadge("\(rev)", color: .purple)
+                }
+                if let blk = summary?.blocked, blk > 0 {
+                    miniCountBadge("\(blk)", color: .red)
+                }
+            }
+            Text(projectSummaryLine(summary))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+    }
+
+    private func projectIndicatorColor(_ summary: ProjectActivity?) -> Color {
+        guard let summary else { return .secondary.opacity(0.4) }
+        if summary.blocked > 0 { return .red }
+        if summary.waitingReview > 0 { return .purple }
+        if summary.running > 0 { return .blue }
+        if summary.queued > 0 { return .orange }
+        return .green.opacity(0.6)
+    }
+
+    private func projectSummaryLine(_ summary: ProjectActivity?) -> String {
+        guard let summary else { return "0 pipes" }
+        var parts = ["\(summary.pipes) \(summary.pipes == 1 ? "pipe" : "pipes")"]
+        if summary.running > 0 { parts.append("\(summary.running) running") }
+        if summary.queued > 0 { parts.append("\(summary.queued) to do") }
+        if summary.drafts > 0 && summary.running == 0 && summary.queued == 0 {
+            parts.append("\(summary.drafts) drafts")
+        }
+        return parts.joined(separator: " · ")
     }
 
     private func sidebarPipeRow(_ pipe: ProjectPipe) -> some View {
@@ -724,16 +794,11 @@ struct BoardView: View {
             VStack(spacing: 0) {
                 pipeHeader(pipe, detail: detail, project: project)
                 Divider()
-                agentRoster(pipe, members: detail.members)
+                agentRoster(pipe, orchestrators: detail.orchestrators, members: detail.members)
                 tasksColumn(pipe, detail: detail)
             }
         } else if model.project == nil {
-            VStack(spacing: 0) {
-                Placeholder(title: "Choose a Project", icon: "square.grid.2x2",
-                            message: model.catalogError ?? "Open a Hop project to see its pipes.")
-                Button("Choose Project") { choosingProject = true }
-                    .controlSize(.large)
-            }
+            projectsHomeBoard
         } else if model.snapshot?.pipes.isEmpty == true {
             VStack(spacing: 0) {
                 Placeholder(title: "No Pipes Yet", icon: "tray",
@@ -748,30 +813,134 @@ struct BoardView: View {
         }
     }
 
+    private var projectsHomeBoard: some View {
+        let activities = Array((model.snapshot?.activity ?? [:]).values)
+        let attention = model.snapshot?.attention ?? []
+        let totalProjects = activities.filter { $0.pipes > 0 }.count
+        let totalPipes = activities.reduce(0) { $0 + $1.pipes }
+        let totalRunning = activities.reduce(0) { $0 + $1.running }
+        let totalQueued = activities.reduce(0) { $0 + $1.queued }
+        let totalReview = activities.reduce(0) { $0 + $1.waitingReview }
+        let totalBlocked = activities.reduce(0) { $0 + $1.blocked }
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                overviewStat("Projects", value: totalProjects, accent: .primary)
+                overviewStat("Pipes", value: totalPipes, accent: .secondary)
+                overviewStat("Running", value: totalRunning, accent: .blue)
+                overviewStat("To Do", value: totalQueued, accent: .orange)
+                overviewStat("Review", value: totalReview, accent: .purple)
+                overviewStat("Blocked", value: totalBlocked, accent: .red)
+                Spacer()
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            Divider()
+
+            if !attention.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "bell.badge.fill").foregroundStyle(.orange)
+                            Text("Needs Attention (\(attention.count))").font(.headline)
+                        }
+                        VStack(spacing: 6) {
+                            ForEach(attention) { item in
+                                let isBlocked = item.status == "blocked"
+                                let accent: Color = isBlocked ? .red : .purple
+                                Button {
+                                    model.jumpTo(item)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Text(isBlocked ? "Blocked" : "Review")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(accent.opacity(0.16), in: Capsule())
+                                            .foregroundStyle(accent)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("#\(item.id) \(item.title)")
+                                                .font(.callout.weight(.semibold))
+                                                .lineLimit(1)
+                                            Text("\(item.project.split(separator: "/").last.map(String.init) ?? item.project) · \(item.pipeName)")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+                                    .overlay(alignment: .leading) {
+                                        RoundedRectangle(cornerRadius: 2)
+                                            .fill(accent.opacity(0.85))
+                                            .frame(width: 3)
+                                            .padding(.vertical, 5)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(18)
+                }
+            } else if totalProjects == 0 {
+                VStack(spacing: 0) {
+                    Placeholder(title: "No Active Projects Yet", icon: "square.grid.2x2",
+                                message: model.catalogError ?? "Click + in the sidebar or press ⌘P to open a Hop project.")
+                    Button("Open Hop Project") { choosingProject = true }
+                        .controlSize(.large)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Placeholder(title: "All Clear", icon: "checkmark.circle",
+                            message: "Nothing is blocked or waiting for review.\nSelect a project on the left to open its pipes.")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func overviewStat(_ label: String, value: Int, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(value)")
+                .font(.title3.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(value > 0 ? accent : .secondary)
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
+    }
+
     private func pipeHeader(_ pipe: ProjectPipe, detail: PipeDetail, project: Project) -> some View {
-        let prompt = model.client.workerPrompt(detail.worker, project: project, databasePath: model.databasePath,
-                                               preferredCLI: model.preferredCLIForPrompts)
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(pipe.name).font(.title2.weight(.semibold))
+                HStack(spacing: 8) {
+                    Text(pipe.name).font(.title2.weight(.semibold))
+                    Text(pipe.id)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
+                        .textSelection(.enabled)
+                }
                 Text(pipe.status).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
             Button {
-                copy(model.client.nudgePrompt(pipeName: pipe.name), label: "Nudge copied")
+                copy(pipe.id, label: "Copied Pipe ID: \(pipe.id)")
             } label: {
-                Label("Nudge", systemImage: "paperplane")
+                Label("Copy Pipe ID", systemImage: "doc.on.doc")
             }
-            .help("Copy a short wake-up message to paste into an idle agent session")
-            Button {
-                connectionMode = .worker(project, detail.worker)
-            } label: {
-                Label("Attach Agent", systemImage: "link")
-            }
-            .onDrag { NSItemProvider(object: prompt as NSString) }
-            .disabled(!project.available)
-            .help(project.available ? "Click to name a session or drag to give the agent connection instructions"
-                  : "Restore the project in Hop to connect a worker")
+            .help("Copy Pipe ID to attach board-worker or board-orchestrator")
             Button {
                 form = .task(pipe)
             } label: {
@@ -786,32 +955,89 @@ struct BoardView: View {
     }
 
     @ViewBuilder
-    private func agentRoster(_ pipe: ProjectPipe, members: [PipeMember]) -> some View {
-        if !members.isEmpty || pipe.attachedAt != nil {
-            let busyCount = members.isEmpty ? (pipe.running > 0 ? 1 : 0) : members.filter(\.busy).count
-            let waitingCount = members.isEmpty ? (pipe.waiting ? 1 : 0) : members.filter(\.waiting).count
-            let total = members.isEmpty ? 1 : members.count
-            let rosterTitle = rosterSummaryTitle(total: total, busy: busyCount, waiting: waitingCount)
-            DisclosureGroup(rosterTitle) {
-                if members.isEmpty {
-                    legacyAgentRow(pipe)
-                } else {
-                    ForEach(members) { member in
-                        namedAgentRow(member, in: pipe)
+    private func agentRoster(_ pipe: ProjectPipe, orchestrators: [PipeOrchestrator], members: [PipeMember]) -> some View {
+        let workerCount = members.isEmpty ? (pipe.attachedAt != nil ? 1 : 0) : members.count
+        let busyCount = members.isEmpty ? (pipe.running > 0 ? 1 : 0) : members.filter(\.busy).count
+        let waitingCount = members.isEmpty ? (pipe.waiting ? 1 : 0) : members.filter(\.waiting).count
+        let rosterTitle = rosterSummaryTitle(orchestrators: orchestrators.count, workers: workerCount,
+                                             busy: busyCount, waiting: waitingCount)
+        DisclosureGroup(rosterTitle, isExpanded: $agentsExpanded) {
+            if orchestrators.isEmpty && workerCount == 0 {
+                HStack(spacing: 6) {
+                    Text("No orchestrators or workers connected yet. Copy Pipe ID or Project ID to attach.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.top, 4)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !orchestrators.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Orchestrators (\(orchestrators.count))")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            ForEach(orchestrators) { orchestrator in
+                                orchestratorRow(orchestrator)
+                            }
+                        }
+                    }
+                    if workerCount > 0 {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Workers (\(workerCount))")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            if members.isEmpty {
+                                legacyAgentRow(pipe)
+                            } else {
+                                ForEach(members) { member in
+                                    namedAgentRow(member, in: pipe)
+                                }
+                            }
+                        }
                     }
                 }
+                .padding(.top, 6)
             }
-            .padding(.horizontal, 15)
-            .padding(.vertical, 9)
-            Divider()
         }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 9)
+        Divider()
     }
 
-    private func rosterSummaryTitle(total: Int, busy: Int, waiting: Int) -> String {
+    private func rosterSummaryTitle(orchestrators: Int, workers: Int, busy: Int, waiting: Int) -> String {
         var bits: [String] = []
+        if orchestrators > 0 { bits.append("\(orchestrators) \(orchestrators == 1 ? "orchestrator" : "orchestrators")") }
+        if workers > 0 { bits.append("\(workers) \(workers == 1 ? "worker" : "workers")") }
         if busy > 0 { bits.append("\(busy) working") }
         if waiting > 0 { bits.append("\(waiting) waiting") }
-        return bits.isEmpty ? "Agents (\(total))" : "Agents (\(total) · \(bits.joined(separator: ", ")))"
+        return bits.isEmpty ? "Orchestrators & Workers (0)" : "Orchestrators & Workers · \(bits.joined(separator: " · "))"
+    }
+
+    private func orchestratorRow(_ orchestrator: PipeOrchestrator) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "person.2.wave.2")
+                .font(.caption)
+                .foregroundStyle(.purple)
+            Text("\(orchestrator.vendor) · \(orchestrator.sessionName)").fontWeight(.medium)
+            Text(orchestrator.sessionId).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(orchestrator.isProjectScoped ? "Project" : "Pipe")
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(Color.purple.opacity(0.15), in: Capsule())
+                .foregroundStyle(.purple)
+            if orchestrator.authoredTasks > 0 {
+                Text("\(orchestrator.authoredTasks) \(orchestrator.authoredTasks == 1 ? "task" : "tasks")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Detach") { detachOrchestrator(orchestrator) }
+                .help("Detach this orchestrator session")
+        }
+        .font(.callout)
+        .controlSize(.small)
     }
 
     private func legacyAgentRow(_ pipe: ProjectPipe) -> some View {
@@ -823,9 +1049,6 @@ struct BoardView: View {
             Text(pipe.running > 0 ? "Working" : (pipe.waiting ? "Waiting for work" : "Idle"))
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
-            Button("Copy Nudge") {
-                copy(model.client.nudgePrompt(pipeName: pipe.name), label: "Nudge copied")
-            }
             Button("Detach") { detach(nil, from: pipe) }
                 .disabled(pipe.running > 0)
                 .help(pipe.running > 0 ? "Resolve the in-progress task before detaching" : "Detach this worker from the pipe")
@@ -836,49 +1059,76 @@ struct BoardView: View {
     }
 
     private func namedAgentRow(_ member: PipeMember, in pipe: ProjectPipe) -> some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(member.busy ? Color.blue : (member.waiting ? Color.green : Color.secondary.opacity(0.5)))
-                .frame(width: 7, height: 7)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text("\(member.vendor) · \(member.sessionName)").fontWeight(.medium)
-                    Text(member.sessionId).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                }
-                if let taskId = member.currentTaskId {
-                    Button {
-                        model.focusTask(taskId)
-                    } label: {
-                        Text("Working on #\(taskId)\(member.currentTaskTitle.map { " · \($0)" } ?? "")")
-                            .font(.caption)
-                            .foregroundStyle(.blue)
-                            .lineLimit(1)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(member.busy ? Color.blue : (member.waiting ? Color.green : Color.secondary.opacity(0.5)))
+                    .frame(width: 7, height: 7)
+                Text("\(member.vendor) · \(member.sessionName)").fontWeight(.medium)
+                Text(member.sessionId).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(member.busy ? "Working" : (member.waiting ? "Waiting" : "Idle"))
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background((member.busy ? Color.blue : (member.waiting ? Color.green : Color.secondary)).opacity(0.15),
+                                in: Capsule())
+                    .foregroundStyle(member.busy ? .blue : (member.waiting ? .green : .secondary))
+                Spacer()
+                Button("Detach") { detach(member, from: pipe) }
+                    .disabled(member.busy)
+                    .help(member.busy ? "Resolve the in-progress task before detaching" : "Detach this session from the pipe")
+            }
+            if !member.tasks.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(member.tasks) { assigned in
+                        let accent = statusColor(assigned.status)
+                        Button {
+                            model.focusTask(assigned.id)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.turn.down.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                Text("#\(assigned.id)")
+                                    .font(.caption.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(accent)
+                                Text(assigned.title)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                Text(assigned.statusLabel)
+                                    .font(.caption2)
+                                    .foregroundStyle(accent)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.leading, 14)
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                } else {
-                    Text(member.waiting ? "Waiting for work" : "Idle")
-                        .font(.caption)
-                        .foregroundStyle(member.waiting ? .green : .secondary)
                 }
             }
-            Spacer()
-            Button("Copy Nudge") {
-                copy(model.client.nudgePrompt(pipeName: pipe.name, member: member), label: "Nudge copied")
-            }
-            Button("Detach") { detach(member, from: pipe) }
-                .disabled(member.busy)
-                .help(member.busy ? "Resolve the in-progress task before detaching" : "Detach this session from the pipe")
         }
         .font(.callout)
         .controlSize(.small)
-        .padding(.top, 5)
     }
 
     private func detach(_ member: PipeMember?, from pipe: ProjectPipe) {
         Task {
             do {
                 try await model.detach(member, from: pipe)
-                showToast("Agent detached")
+                showToast("Worker detached")
+            } catch {
+                actionError = error.localizedDescription
+            }
+        }
+    }
+
+    private func detachOrchestrator(_ orchestrator: PipeOrchestrator) {
+        Task {
+            do {
+                try await model.detachOrchestrator(orchestrator)
+                showToast("Orchestrator detached")
             } catch {
                 actionError = error.localizedDescription
             }
@@ -1107,9 +1357,6 @@ struct BoardView: View {
                 .buttonStyle(.borderedProminent)
             case "queued":
                 Button("Edit") { openEditor(task, in: pipe) }
-                Button("Copy Nudge") {
-                    copy(model.client.nudgePrompt(pipeName: pipe.name, task: task), label: "Nudge copied")
-                }
             case "waiting_review", "review":
                 Button("Request Changes…") {
                     reviewTarget = ReviewTarget(pipe: pipe, task: task, members: members)
@@ -1125,10 +1372,6 @@ struct BoardView: View {
                 .buttonStyle(.borderedProminent)
                 Button("Requeue") {
                     changeStatus(.toDo, for: task, in: pipe, toast: "Task #\(task.id) requeued")
-                }
-            case "running":
-                Button("Copy Nudge") {
-                    copy(model.client.nudgePrompt(pipeName: pipe.name, task: task), label: "Nudge copied")
                 }
             case "done":
                 Button("Reopen…") {
@@ -1319,7 +1562,7 @@ enum TaskStatus: String, CaseIterable {
 
 private struct RefreshSelection: Equatable {
     let database: String
-    let selection: BoardSelection?
+    let selection: BoardSelection
     let visible: Bool
 }
 
@@ -1422,75 +1665,6 @@ private struct Placeholder: View {
             Text(message).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .padding(24)
-    }
-}
-
-private enum ConnectionMode: Identifiable {
-    case worker(Project, String)
-    case orchestrator(Project)
-
-    var id: String {
-        switch self {
-        case .worker(_, let worker): return "worker-\(worker)"
-        case .orchestrator(let project): return "orchestrator-\(project.id)"
-        }
-    }
-
-    var heading: String {
-        switch self {
-        case .worker: return "Attach Agent"
-        case .orchestrator: return "Connect Orchestrator"
-        }
-    }
-}
-
-private struct AgentConnectionSheet: View {
-    private static let vendorPresets = ["Codex", "Claude", "Gemini", "Qwen", "Cursor"]
-    let mode: ConnectionMode
-    let copy: (String, String, String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var vendor = BoardPreferences.lastVendor
-    @State private var name = ""
-    @State private var sessionID = ""
-    @FocusState private var nameFocused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(mode.heading).font(.headline)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Vendor").font(.caption).foregroundStyle(.secondary)
-                HStack(spacing: 6) {
-                    ForEach(Self.vendorPresets, id: \.self) { preset in
-                        Button(preset) { vendor = preset }
-                            .buttonStyle(.bordered)
-                            .tint(vendor.caseInsensitiveCompare(preset) == .orderedSame ? .accentColor : .secondary)
-                            .controlSize(.small)
-                    }
-                }
-                TextField("Vendor (e.g. Codex, Claude)", text: $vendor)
-            }
-            TextField("Session name (e.g. Backend fixes)", text: $name)
-                .focused($nameFocused)
-            TextField("Session ID (optional)", text: $sessionID)
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Copy Connection Prompt") {
-                    let cleanVendor = vendor.trimmingCharacters(in: .whitespacesAndNewlines)
-                    BoardPreferences.lastVendor = cleanVendor
-                    copy(cleanVendor,
-                         name.trimmingCharacters(in: .whitespacesAndNewlines),
-                         sessionID.trimmingCharacters(in: .whitespacesAndNewlines))
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(vendor.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                          name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(18)
-        .frame(width: 440)
-        .onAppear { nameFocused = true }
     }
 }
 

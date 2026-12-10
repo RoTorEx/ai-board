@@ -256,3 +256,22 @@ class AgentCLITests(unittest.TestCase):
         self.assertIn("Also verify 404 handling.", woke["body"])
         self.call("agent", "report", worker, woke["receipt"], "done", "--text", "404 covered")
         self.assertTrue(self.call("agent", "delete-task", coordinator, "Review", task)["deleted"])
+
+    def test_bind_by_pipe_id_supports_worker_and_orchestrator_roles(self):
+        sibling = self.call("pipe", "create", "personal/lab", "Sibling")["id"]
+        orch = self.call("agent", "bind", "--pipe", self.pipe, "--role", "orchestrator",
+                         "--vendor", "Claude", "--session-name", "Lead")
+        self.assertEqual((orch["project"], orch["pipe"], orch["pipe_id"]), ("personal/lab", "Review", self.pipe))
+        self.assertEqual([entry["id"] for entry in self.call("agent", "status", orch["session"])], [self.pipe])
+        self.call("agent", "assign", orch["session"], sibling, "Blocked", "--text", "Wrong pipe",
+                  error="outside this agent binding")
+        worker = self.call("agent", "bind", "--pipe", self.pipe, "--vendor", "Codex", "--session-name", "Fixer")
+        self.assertEqual((worker["project"], worker["pipe"], worker["pipe_id"]), ("personal/lab", "Review", self.pipe))
+        task = self.call("agent", "assign", orch["session"], self.pipe, "Pipe bind check",
+                         "--text", "Verify pipe-id bind.")["id"]
+        taken = self.call("agent", "take", worker["session"])
+        self.assertEqual(taken["receipt"], f"{task}.1")
+        self.call("agent", "report", worker["session"], taken["receipt"], "done", "--text", "Verified")
+        self.call("pipe", "detach-orchestrator", orch["session"])
+        self.call("agent", "status", orch["session"], error="detached")
+        self.call("agent", "bind", "--pipe", "P-missing", error="unknown pipe")

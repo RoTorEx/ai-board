@@ -30,6 +30,12 @@ class BoardReaderTests(unittest.TestCase):
                 db.execute("INSERT INTO pipe_tasks(pipe_id,title,body,status,queued_at) VALUES (?,?,?,?,?)",
                            (pipe, "Newer archive", "Archived brief", "done", store.utcstamp()))
                 db.execute("UPDATE pipe_members SET waiting_until='2030-01-01T00:00:00.000000+00:00'")
+                db.execute("CREATE TABLE IF NOT EXISTS agent_bindings (session TEXT PRIMARY KEY NOT NULL, scope TEXT NOT NULL)")
+                db.execute(
+                    "INSERT INTO agent_bindings VALUES (?,?)",
+                    ("A-0123456789abcdef",
+                     f'{{"project":"{PROJECT}","pipe":"{pipe}","role":"orchestrator","vendor":"Claude","session_name":"Lead","session_id":"lead-1","author":"Claude (Lead) | lead-1"}}'),
+                )
 
             schema = (
                 pipes.SCHEMA[0],

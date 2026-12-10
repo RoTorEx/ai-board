@@ -104,9 +104,9 @@ This runs the checks, builds and verifies the app, installs it at `/Applications
 
 Use `make desktop` to build a standalone test bundle in `.build` without installing it. The CLI installer and updater described above have their own destination.
 
-Choose a Hop project (`⌘P`) and add a named pipe (`⇧⌘N`). The app remembers your last project and pipe and sorts projects with active pipes or pending reviews to the top of the picker. Use **Attach Agent** to pick a vendor preset, name a session and copy its connection prompt (or drag the action into an agent's input). Use the toolbar **Orchestrator** button to copy or configure the coordinating prompt.
+The app opens on the **Projects** menu showing every Hop project that has pipes, along with a compact global summary and **Needs Attention** list (`Blocked` and `Waiting for Review`). Click a project to open its pipes, and use **`‹ Projects`** (`⌘[`) to return. Press `⌘P` or click the sidebar `+` to open any Hop project. Use **Copy Pipe ID** (`P-...`) in the pipe header or **Copy Project ID** in the toolbar to attach agents without pasting long connection prompts.
 
-A pipe can hold several named agent sessions, each with its own in-progress task. **Agents** shows each session's live state (working on `#ID`, waiting for work, or idle), lets you copy a tailored **Nudge** message, and lets you **Detach** an idle session.
+A pipe can hold connected **Orchestrators** (project-wide or pipe-scoped) and multiple named **Workers**. The **Orchestrators & Workers** panel shows each orchestrator's scope and task count, each worker's live state (`Working`, `Waiting`, `Idle`), and a clickable tree of each worker's assigned tasks, with **Detach** controls for both roles.
 
 **New Task** (`⌘N`) opens a resizable Markdown editor with a one-click **Insert Brief Template** button (`Goal / Constraints / Verify / Report`) and `⌘↩` save. Drafts can be edited or released in one click with **Release to To Do**; unclaimed **To Do** tasks can also be edited in place. When a worker reports `--for-review` or `blocked`, the task surfaces in the sidebar **Needs Attention** switcher, Dock badge, and local notifications. Approve it in one click or use **Request Changes…** to append Markdown review feedback to the brief and route it back to **To Do** or directly to an idle agent. Filter by **Review**, **To Do**, **Active**, **Drafts**, or **Done**, search by `#ID`, title, or brief (`⌘F`), and use context menus to rename/delete idle pipes, delete inactive tasks, or clear completed tasks.
 
@@ -125,11 +125,11 @@ The current source includes `ai-board agent`. An agent can use it without the wi
 The window's **Attach Agent** prompt carries its exact CLI, database, Hop project and worker invitation. Submit it once from the agent's intended project checkout. The agent keeps the returned AI Board `session` handle for later turns. The optional external `--session-id` identifies the terminal session on the board. When omitted, the board uses the initial binding handle. To reconnect, use the saved handle or bind with the same vendor and session ID.
 
 ```sh
-ai-board agent bind --worker W-... --vendor Codex --session-name "Tracker checks" --session-id YOUR_SESSION_ID
+ai-board agent bind --pipe P-... --role worker --vendor Codex --session-name "Tracker checks"
 ai-board agent status A-...
 ai-board agent take A-... --wait 60
 ai-board agent report A-... 42.1 progress --text 'Verified the candidate build.'
-ai-board agent report A-... 42.1 done --file evidence.md
+ai-board agent report A-... 42.1 done --for-review --file evidence.md
 ```
 
 Replace `A-...` with the returned session and `42.1` with the actual receipt from `take` or `resume`. `status` checks without taking work. `take` defaults to an immediate check, or waits up to 300 seconds when requested. A wait can receive the next task during an active turn. After an idle result, ask the agent to check its track again to start another turn. Use `resume` to recover an in-flight attempt explicitly. A done report with `--for-review` moves the task to **Waiting for Review**.
@@ -138,7 +138,8 @@ An orchestrator can use **Copy Orchestrator Prompt** or bind by Hop project key.
 
 ```sh
 ai-board agent projects
-ai-board agent bind --project personal/example --vendor Opus --session-name "Tracker planning" --session-id YOUR_SESSION_ID
+ai-board agent bind --pipe P-... --role orchestrator --vendor Opus --session-name "Tracker planning"
+ai-board agent bind --project personal/example --vendor Opus --session-name "Tracker planning"
 ai-board agent status A-...
 ai-board agent assign A-... "Build verification" "Check the candidate" --request build-42 --file brief.md
 ai-board agent tasks A-... "Build verification"
