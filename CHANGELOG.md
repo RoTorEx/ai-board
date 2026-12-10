@@ -2,9 +2,11 @@
 
 ## [Unreleased]
 
-- Add event-driven live worker visibility and sanitized thought feeds (`aiboard/worker_telemetry.py`): backward-compatible `tasks.db` migration (`pipe_members` telemetry columns and capped `worker_thoughts` table), fast-path `ai-board agent pulse`, incremental 5-client JSONL tail ingestion (`claude`, `codex`, `kimi`, `qwen`, `antigravity`) stripping raw tool stdout, cursor-based `ai-board agent peek`, enriched `agent status` / `agent reports`, and live status badges + collapsible thought feeds in `AI Board.app`.
-- Add built-in zero-dependency stdio MCP server (`ai-board mcp`, `aiboard/mcp_server.py`) exposing 12 typed tools with explicit JSON schemas and MCP annotations across pipes, live worker visibility, and the tactical board.
-- Refactor Python and Swift codebases along clear DDD boundaries (`aiboard/domain.py`, `desktop/BoardDomain.swift`, `desktop/BoardModel.swift`, `desktop/BoardRosterViews.swift`, `desktop/BoardForms.swift`) and fix subprocess pipe FD leaks, timeout handling, notification baseline resets on DB switch, spurious SQLite rollbacks, and exception-safe transaction cleanup.
+- Rewrite AI Board into a single-language, zero-dependency Swift 6 SwiftPM package (`AIBoardCore`, `AIBoardApp`, bundled `ai-board` CLI, `AIBoardCoreTests`) following the Voxray macOS app + CLI standard, eliminating the Python runtime and subprocess bridge completely.
+- Unify default runtime storage under `~/.ai-board/` (`tasks.db` and `board.db`, overridable via `AI_BOARD_HOME`), bundle `ai-board` inside `AI Board.app/Contents/MacOS/ai-board` with `~/.local/bin/ai-board` symlink (plus 1-click **Link CLI** in Settings), and add non-destructive SQLite Online Backup API migration (`ai-board import-legacy` and Settings button) from legacy `~/.toolbelt/ai-board/`.
+- Add instant live App ↔ CLI/MCP synchronization via `DistributedNotificationCenter` (`com.rotorex.aiboard.boardChanged`) with leak-free observer cleanup.
+- Add event-driven live worker visibility and sanitized thought feeds (`WorkerTelemetryService.swift`, `JournalParser.swift`): backward-compatible `tasks.db` migration (`pipe_members` telemetry columns and capped `worker_thoughts` table), sub-12 ms native `ai-board agent pulse`, incremental 5-client JSONL tail ingestion (`claude`, `codex`, `kimi`, `qwen`, `antigravity`) stripping raw tool stdout, cursor-based `ai-board agent peek`, enriched `agent status` / `agent reports`, and live status badges + collapsible thought feeds in `AI Board.app`.
+- Add built-in zero-dependency stdio MCP server (`ai-board mcp`, `AIBoardMCPServer.swift`) exposing 12 typed tools with explicit JSON schemas and MCP annotations across pipes, live worker visibility, and the tactical board.
 
 ## [0.2.2] - 2026-12-10
 

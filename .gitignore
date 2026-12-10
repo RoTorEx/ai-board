@@ -1,3 +1,11 @@
-__pycache__/
-*.py[cod]
+.DS_Store
 .build/
+.swiftpm/
+*.xcodeproj/xcuserdata/
+dist/
+build/
+DerivedData/
+*.dmg
+*.zip
+*.app/
+.env

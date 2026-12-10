@@ -1,18 +1,25 @@
 # AI Board
 
-AI Board has two local SQLite boards in one package:
+AI Board is a single-package Swift 6 macOS application and bundled CLI (`AI Board.app` + `ai-board`) with zero external dependencies, backing two local SQLite boards under `~/.ai-board/` (`AI_BOARD_HOME`):
 
-1. **Agent pipes, live worker visibility & macOS app** (`<active_home>/tasks.db`, i.e. `~/.toolbelt/ai-board/tasks.db` on Toolbelt installs or `~/.ai-board/tasks.db` by default): Hop-backed project pipes, named agent sessions, live worker telemetry & sanitized thought feeds, built-in zero-dependency stdio MCP server (`ai-board mcp`), task briefs/reports, review feedback loops, multi-location database discovery, CLI sync awareness, and the native SwiftUI window (`desktop/`).
-   - Domain & backend: `aiboard/domain.py`, `aiboard/pipes.py`, `aiboard/worker_telemetry.py`, `aiboard/mcp_server.py`, `aiboard/pipe_cli.py`, `aiboard/agent_cli.py`, `aiboard/distribution.py`.
-   - Native desktop app: `desktop/DesktopApp.swift`, `desktop/BoardDomain.swift`, `desktop/BoardClient.swift`, `desktop/BoardReader.swift`, `desktop/BoardModel.swift`, `desktop/BoardRosterViews.swift`, `desktop/BoardForms.swift`, `desktop/BoardView.swift`, `desktop/BoardMarkdown.swift`, `desktop/BoardSettings.swift`.
-   - Quick start: [docs/agent-pipes-quickstart.md](docs/agent-pipes-quickstart.md) and [README.md](README.md#desktop-app).
-2. **Terminal & Quick Look board** (`<active_home>/board.db`): hierarchical task/feature/business status tables and atomic Quick Look exports.
-   - Storage and views: `aiboard/store.py`, `aiboard/views.py`, `aiboard/layout.py`, `aiboard/exports.py`, `aiboard/cli.py`.
+1. **Agent pipes, live worker visibility, MCP & macOS app** (`~/.ai-board/tasks.db`): Hop-backed project pipes, named orchestrator/worker sessions, live worker telemetry & sanitized thought feeds, built-in zero-dependency stdio MCP server (`ai-board mcp`), task briefs/reports, review feedback loops, multi-location database discovery, legacy `~/.toolbelt/ai-board/` safe import, live `DistributedNotificationCenter` sync, and the native SwiftUI window.
+   - Core library (`Sources/AIBoardCore/`):
+     - `Config/AIBoardPaths.swift` — unified `~/.ai-board/` home, bundled CLI & symlink paths
+     - `Runtime/AIBoardRuntime.swift` — version metadata, `DistributedNotificationCenter` IPC, time helpers, leak-free subprocess runner, SHA-256 hashing
+     - `Domain/{PipeDomain,TelemetryDomain,TacticalDomain}.swift` — `Sendable` DDD models
+     - `Storage/{FileSync,SQLiteConnection,PipeStore,TacticalStore}.swift` — WAL SQLite repositories & Online Backup API migration
+     - `Telemetry/{JournalParser,WorkerTelemetryService}.swift` — 5-client incremental JSONL tail parser & fast-path `pulse`/`peek`
+     - `MCP/AIBoardMCPServer.swift` — 12-tool zero-dependency stdio JSON-RPC 2.0 MCP server
+   - Native desktop app (`Sources/AIBoardApp/`): calls `AIBoardCore` directly in-process.
+   - Bundled CLI (`Sources/AIBoardCLI/main.swift`): shipped at `AI Board.app/Contents/MacOS/ai-board` and symlinked at `~/.local/bin/ai-board`.
+   - Architecture truth: [BUSINESS.md](BUSINESS.md), quick start: [docs/agent-pipes-quickstart.md](docs/agent-pipes-quickstart.md).
+2. **Terminal & Quick Look tactical board** (`~/.ai-board/board.db`): hierarchical task/feature/business status tables and atomic Quick Look exports (`TacticalStore.swift`).
 
 ## Verification and local installs
 
-- Run `make check` to execute the full Python and native Swift `BoardReader` test suite against temporary databases.
-- Run `make desktop` to compile and sign a test bundle at `.build/AI Board.app`.
-- Run `make reinstall` to verify, build, and install `/Applications/AI Board.app`.
-- Run `make install-local PREFIX="$HOME/.toolbelt/ai-board"` to update the Toolbelt CLI.
-- Always use a disposable `--db` for demonstrations and manual tests; never write test data to the user's default databases.
+- Run `make check` to execute `swift build` and the full `AIBoardCoreTests` XCTest suite against temporary databases.
+- Run `make app` to build and sign `dist/AI Board.app` (bundling both `AI Board` and `ai-board`).
+- Run `make install-local` to install `/Applications/AI Board.app` and symlink `~/.local/bin/ai-board`.
+- Run `make reinstall` to verify, build, sign, and install locally in one step.
+- Run `ai-board import-legacy` to safely copy legacy `~/.toolbelt/ai-board/{tasks.db,board.db}` into `~/.ai-board/` without mutating the source files.
+- Always use a disposable `--db` or `AI_BOARD_HOME` for demonstrations and manual tests; never write test data to the user's default `~/.ai-board/` databases.

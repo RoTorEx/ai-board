@@ -1,55 +1,31 @@
-PYTHON ?= python3
-SWIFTC ?= swiftc
-DIST_DIR ?= $(HOME)/construction_side/ai-board/dist
-DESKTOP_APP ?= .build/AI Board.app
-DESKTOP_INSTALL_DIR ?= /Applications
-MACOS_TARGET ?= $(shell uname -m)-apple-macos13.0
-APP_VERSION = $(shell $(PYTHON) -B -c 'from aiboard import __version__; print(__version__)')
-DESKTOP_ARCHIVE = AI-Board-v$(APP_VERSION)-macos-aarch64.zip
+.PHONY: build test check app install-local reinstall clean
 
-.PHONY: check desktop reinstall install-local package package-desktop release release-push
-check:
-	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tests -v
+SCRATCH_DIR ?= $(CURDIR)/.build
+VERSION ?= 0.3.0
+INSTALL_DIR ?= /Applications
 
-desktop:
-	mkdir -p "$(DESKTOP_APP)/Contents/MacOS" "$(DESKTOP_APP)/Contents/Resources"
-	$(SWIFTC) -O -target "$(MACOS_TARGET)" desktop/*.swift -lsqlite3 -o "$(DESKTOP_APP)/Contents/MacOS/AI Board"
-	cp desktop/Info.plist "$(DESKTOP_APP)/Contents/Info.plist"
-	@version="$(APP_VERSION)"; short_version="$${version%%+*}"; short_version="$${short_version%%-*}"; \
-	/usr/bin/plutil -replace CFBundleShortVersionString -string "$$short_version" "$(DESKTOP_APP)/Contents/Info.plist"
-	/usr/bin/plutil -replace AIBoardReleaseVersion -string "$(APP_VERSION)" "$(DESKTOP_APP)/Contents/Info.plist"
-	cp desktop/install.py "$(DESKTOP_APP)/Contents/Resources/install.py"
-	cp desktop/AppIcon.icns "$(DESKTOP_APP)/Contents/Resources/AppIcon.icns"
-	$(PYTHON) install.py "$(DESKTOP_APP)/Contents/Resources/ai-board.pyz"
-	codesign --force --sign - "$(DESKTOP_APP)"
+build:
+	swift build --scratch-path "$(SCRATCH_DIR)"
 
-reinstall: check desktop
-	$(PYTHON) desktop/install.py --from-bundle "$(DESKTOP_APP)" --install-dir "$(DESKTOP_INSTALL_DIR)"
+test:
+	swift test --scratch-path "$(SCRATCH_DIR)"
 
-install-local:
-	$(PYTHON) install.py $(if $(PREFIX),--dir "$(PREFIX)")
+check: build test
 
-package:
-	$(PYTHON) install.py "$(DIST_DIR)/ai-board.pyz"
-	cd "$(DIST_DIR)" && shasum -a 256 ai-board.pyz > ai-board.pyz.sha256
+app:
+	chmod +x scripts/bundle-app.sh
+	BUILD_DIR="$(SCRATCH_DIR)" VERSION="$(VERSION)" ./scripts/bundle-app.sh
 
-package-desktop: desktop
-	test "$$(uname -m)" = arm64
-	mkdir -p "$(DIST_DIR)"
-	/usr/bin/ditto -c -k --sequesterRsrc --keepParent "$(DESKTOP_APP)" "$(DIST_DIR)/$(DESKTOP_ARCHIVE)"
-	cd "$(DIST_DIR)" && shasum -a 256 "$(DESKTOP_ARCHIVE)" > "$(DESKTOP_ARCHIVE).sha256"
-	cp desktop/install.py "$(DIST_DIR)/ai-board-install.py"
+install-local: app
+	mkdir -p "$(INSTALL_DIR)" "$$HOME/.local/bin"
+	rm -rf "$(INSTALL_DIR)/AI Board.app"
+	ditto "dist/AI Board.app" "$(INSTALL_DIR)/AI Board.app"
+	codesign --verify --deep --strict "$(INSTALL_DIR)/AI Board.app"
+	ln -sf "$(INSTALL_DIR)/AI Board.app/Contents/MacOS/ai-board" "$$HOME/.local/bin/ai-board"
+	@echo "Installed $(INSTALL_DIR)/AI Board.app"
+	@echo "Linked CLI: $$HOME/.local/bin/ai-board -> $(INSTALL_DIR)/AI Board.app/Contents/MacOS/ai-board"
 
-release:
-	$(PYTHON) tools/release.py
+reinstall: check install-local
 
-release-push:
-	@set -eu; \
-	test "$$(git branch --show-current)" = main; \
-	test -z "$$(git status --porcelain --untracked-files=no)"; \
-	version="$$($(PYTHON) -B -c 'from aiboard import __version__; print(__version__)')"; \
-	$(PYTHON) tools/release.py --verify-tag "v$$version"; \
-	tag="refs/tags/v$$version"; \
-	test "$$(git cat-file -t "$$tag")" = tag; \
-	test "$$(git rev-parse "$$tag^{commit}")" = "$$(git rev-parse HEAD)"; \
-	git push --atomic --no-follow-tags origin refs/heads/main:refs/heads/main "$$tag:$$tag"
+clean:
+	rm -rf "$(SCRATCH_DIR)" dist

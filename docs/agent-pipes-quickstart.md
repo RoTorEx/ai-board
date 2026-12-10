@@ -52,7 +52,7 @@ Use the task ID returned by **assign**. Keep the same request key when retrying 
 
 ## Using AI Board via MCP (`ai-board mcp`)
 
-Any MCP-compatible agent client can invoke AI Board directly through typed tools instead of shell flags by registering the installed launcher (`~/.local/bin/ai-board` or `~/.toolbelt/ai-board/bin/ai-board`) with argument `["mcp"]`:
+Any MCP-compatible agent client can invoke AI Board directly through typed tools instead of shell flags by registering the installed native CLI launcher (`~/.local/bin/ai-board` → `/Applications/AI Board.app/Contents/MacOS/ai-board`) with argument `["mcp"]`:
 
 ~~~json
 {

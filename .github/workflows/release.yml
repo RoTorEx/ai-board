@@ -14,23 +14,27 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Build and verify the release assets
+      - name: Build and verify the release bundle
         run: |
-          python3 tools/release.py --verify-tag "$GITHUB_REF_NAME"
+          version="${GITHUB_REF_NAME#v}"
+          config_version="$(awk -F'=' '/^APP_VERSION/{gsub(/^[ \t]+|[ \t]+$/, "", $2); print $2}' Config/AppIdentity.xcconfig)"
+          test "$config_version" = "$version"
           make check
           dist="$RUNNER_TEMP/ai-board-release"
-          make package package-desktop DIST_DIR="$dist" DESKTOP_APP="$RUNNER_TEMP/AI Board.app"
-          version="${GITHUB_REF_NAME#v}"
+          mkdir -p "$dist"
+          OUT_DIR="$dist" VERSION="$version" ./scripts/bundle-app.sh
           archive="AI-Board-$GITHUB_REF_NAME-macos-aarch64.zip"
-          (cd "$dist" && shasum -a 256 -c ai-board.pyz.sha256 "$archive.sha256")
-          test "$("$dist/ai-board.pyz" --version)" = "ai-board $version"
+          ditto -c -k --sequesterRsrc --keepParent "$dist/AI Board.app" "$dist/$archive"
+          (cd "$dist" && shasum -a 256 "$archive" > "$archive.sha256")
+          rm -rf "$dist/AI Board.app"
           smoke="$RUNNER_TEMP/ai-board-smoke"
           mkdir -p "$smoke"
           ditto -x -k "$dist/$archive" "$smoke"
           app="$smoke/AI Board.app"
           test -x "$app/Contents/MacOS/AI Board"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :AIBoardReleaseVersion' "$app/Contents/Info.plist")" = "$version"
-          test "$(/usr/bin/python3 "$app/Contents/Resources/ai-board.pyz" --version)" = "ai-board $version"
+          test -x "$app/Contents/MacOS/ai-board"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
+          test "$("$app/Contents/MacOS/ai-board" --version)" = "ai-board $version"
           plutil -lint "$app/Contents/Info.plist"
           codesign --verify --deep --strict "$app"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -75,8 +79,8 @@ jobs:
             *) expected_latest=$GITHUB_REF_NAME ;;
           esac
           archive="AI-Board-$GITHUB_REF_NAME-macos-aarch64.zip"
-          assets=(ai-board.pyz ai-board.pyz.sha256 "$archive" "$archive.sha256" ai-board-install.py)
-          (cd release-assets && shasum -a 256 -c ai-board.pyz.sha256 "$archive.sha256")
+          assets=("$archive" "$archive.sha256")
+          (cd release-assets && shasum -a 256 -c "$archive.sha256")
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" \
             "${assets[@]/#/release-assets/}"
           test "$(gh release view "$GITHUB_REF_NAME" --json isPrerelease --jq .isPrerelease)" = "$prerelease"
@@ -85,5 +89,5 @@ jobs:
           downloaded=$(mktemp -d)
           trap 'rm -rf "$downloaded"' EXIT
           gh release download "$GITHUB_REF_NAME" --dir "$downloaded"
-          (cd "$downloaded" && shasum -a 256 -c ai-board.pyz.sha256 "$archive.sha256")
+          (cd "$downloaded" && shasum -a 256 -c "$archive.sha256")
           test "$(latest_tag)" = "$expected_latest"

@@ -1,6 +1,6 @@
 # AI Board
 
-Open today's decisions, then a project, then one item and its evidence. AI Board runs offline with Python 3.9 or later, SQLite and the system time-zone database.
+Open today's decisions, then a project, then one item and its evidence. AI Board is a native Swift 6 macOS desktop app (`AI Board.app`, macOS 13+) with a bundled zero-dependency CLI (`ai-board`), built-in stdio MCP server (`ai-board mcp`), and local SQLite WAL storage under `~/.ai-board/`.
 
 Use the board without flags. Select an exported `.txt` in Finder and press Space for Quick Look. In a terminal, run `ai-board` for today's view, `ai-board <project>` for a project, or `ai-board add "thought"` to capture an idea. Ask an agent for updates in your own words.
 
@@ -13,22 +13,17 @@ make check
 make install-local
 ```
 
-The default executable is `~/.ai-board/bin/ai-board`. Use `python3 install.py --dir PATH` or `AI_BOARD_INSTALL_DIR` to choose another root. An explicit directory takes precedence. Use `python3 install.py --toolbelt` to install in Toolbelt (`~/.toolbelt/ai-board`) and maintain a launcher under `~/.local/bin`. Databases live directly inside the active home (`tasks.db` for the desktop app and agent pipes; `board.db` for the terminal tactical board).
+This compiles both `AI Board` (SwiftUI app) and `ai-board` (native CLI) in release mode, assembles and signs `dist/AI Board.app`, installs `/Applications/AI Board.app`, and symlinks `~/.local/bin/ai-board -> /Applications/AI Board.app/Contents/MacOS/ai-board`.
 
-`ai-board -V`, `--version` and `version` report the zipapp version. `ai-board update` follows a marked installation or the existing Toolbelt path. Override the destination with `AI_BOARD_HOME` or `update --dir PATH`. The installer records a GitHub origin when available. `AI_BOARD_RELEASE_REPO=OWNER/REPO` can select an explicit source. The updater expects `ai-board.pyz` and `ai-board.pyz.sha256` on a stable GitHub release and checks the downloaded version before replacement.
+Databases live in one unified home directory: `~/.ai-board/` (`tasks.db` for the desktop app, agent pipes, and live worker telemetry; `board.db` for the terminal tactical board). Override the home directory with `AI_BOARD_HOME`, or target individual databases with `AI_BOARD_TASKS_DB`, `AI_BOARD_DB`, or `--db PATH`.
+
+Upgrading from an older `~/.toolbelt/ai-board/` installation? Run `ai-board import-legacy` (or click **Import Legacy DBs** in **Settings**) to safely copy `tasks.db` and `board.db` via SQLite's Online Backup API with `PRAGMA integrity_check` while leaving the original files untouched.
+
+`ai-board -V`, `--version`, and `version` report the native binary version.
 
 ## Release
 
-Prepare the approved version from synchronized main with clean tracked files,
-index and release sources. Use the prompt
-in `make release` or with `make release VERSION=0.1.0`. The command accepts
-stable, alpha, beta and rc tags and checks the final metadata. Review the
-release commit and its annotated tag before running `make release-push`.
-
-`make package` builds `ai-board.pyz` and its SHA-256 file. On Apple Silicon,
-`make package-desktop` builds the ad-hoc-signed macOS ZIP, SHA-256 file and
-standalone installer. The tag workflow verifies them on macOS, publishes the
-assets together and checks the stable channel.
+Set `APP_VERSION` in `Config/AppIdentity.xcconfig`, update `CHANGELOG.md`, verify `make check`, and push the approved `vX.Y.Z` tag. The GitHub Actions release workflow builds and signs `AI Board.app` (containing both the GUI and `ai-board` CLI), packages `AI-Board-vX.Y.Z-macos-aarch64.zip` with a `.sha256` checksum, runs signature and CLI version smoke checks, and publishes the release.
 
 ## Work and handoff
 
@@ -76,7 +71,7 @@ An explicit archive keeps the item and history. Bulk archive selects completed i
 
 Writes use SQLite WAL, a five-second busy timeout, foreign keys and serialized read-modify-write transactions. Each item mutation and its event commit together. After a successful write, each registered view is rendered from current committed state under the writer lock and replaced atomically. A reader sees one complete version of a file. If publication fails or the process stops between commit and refresh, restore access to the target directory and run `ai-board export refresh`. Replaying an item mutation can duplicate notes.
 
-The default tactical database is `<active_home>/board.db` (`~/.toolbelt/ai-board/board.db` for a Toolbelt installation, or `~/.ai-board/board.db` by default). Its directory is private (0700) and the DB and exports use 0600. Set `AI_BOARD_DB` or pass `--db PATH` for a different local database. The selected parent directory of an existing custom path keeps its permissions. A shared board requires each participating client to have filesystem access to that directory, including SQLite's WAL and SHM files. The application stores references to external issues and raw briefs. It makes no network requests.
+The default tactical database is `~/.ai-board/board.db` (overridable via `AI_BOARD_HOME`, `AI_BOARD_DB`, or `--db PATH`). Its directory is private (0700) and the DB and exports use 0600. The selected parent directory of an existing custom path keeps its permissions. A shared board requires each participating client to have filesystem access to that directory, including SQLite's WAL and SHM files. The application stores references to external issues and raw briefs. It makes no network requests.
 
 On macOS, Gemini CLI 0.71.1 with Seatbelt enabled needs the board directory in its sandbox settings to open the default database. In a profile that uses the object form of `tools.sandbox`, keep `enabled` set to `true` and add the absolute board directory to `allowedPaths`. Start Gemini using that profile. Passing `--sandbox` on this version overrides the settings object. For a project-local board, pass `--db` with a path inside the writable workspace.
 
@@ -84,25 +79,15 @@ Tables target a monospace font with one-cell ambiguous characters and two-cell e
 
 ## Desktop app
 
-On an Apple Silicon Mac with macOS 13 or later and Xcode command-line tools, install the current [GitHub release](https://github.com/RoTorEx/ai-board/releases).
-
-```sh
-curl -fsSLo /tmp/ai-board-install.py \
-  https://github.com/RoTorEx/ai-board/releases/latest/download/ai-board-install.py
-/usr/bin/python3 /tmp/ai-board-install.py --system
-```
-
-The installer verifies the archive checksum, bundle signature and version, then opens `/Applications/AI Board.app`. Omit `--system` to install for your user account in `~/Applications`, or pass `--version X.Y.Z` to select an exact published version. Launch **AI Board** from Spotlight or Applications. **Settings → Update…** installs a newer stable release and reopens the app. The settings footer shows the installed version.
-
-To install or refresh a development build from the current checkout, run:
+On macOS 13+ with Xcode command-line tools, build, verify, and install `/Applications/AI Board.app` + `~/.local/bin/ai-board` in one command:
 
 ```sh
 make reinstall
 ```
 
-This runs the checks, builds and verifies the app, installs it at `/Applications/AI Board.app` and opens it. Set `DESKTOP_INSTALL_DIR="$HOME/Applications"` when running Make to install for your user account instead.
+Set `INSTALL_DIR="$HOME/Applications"` to install for your user account instead. Use `make app` to build a signed standalone bundle in `dist/AI Board.app` without installing it.
 
-Use `make desktop` to build a standalone test bundle in `.build` without installing it. The CLI installer and updater described above have their own destination.
+The app reads and writes directly through `AIBoardCore` in-process (zero Python or subprocess writes) and syncs instantly with CLI and MCP mutations via `DistributedNotificationCenter`.
 
 The app opens on the **Projects** menu showing every Hop project that has pipes, along with a compact global summary and **Needs Attention** list (`Blocked` and `Waiting for Review`). Click a project to open its pipes, and use **`‹ Projects`** (`⌘[`) to return. Press `⌘P` or click the sidebar `+` to open any Hop project. Use **Copy Pipe ID** (`P-...`) in the pipe header or **Copy Project ID** in the toolbar to attach agents without pasting long connection prompts.
 
@@ -112,7 +97,7 @@ A pipe can hold connected **Orchestrators** (project-wide or pipe-scoped) and mu
 
 **Waiting for work** means a CLI process has registered a bounded wait. A queued task with **Needs a nudge** can be collected the next time the agent checks its track. **Task claimed** describes the recorded claim. A worker can explicitly recover its running task after a restart. After checking the effects of the prior attempt, an orchestrator can requeue it. A delayed report or retry for an older attempt cannot change the new one.
 
-The desktop app and agent CLI store pipe tasks and reports in `<active_home>/tasks.db` (`~/.toolbelt/ai-board/tasks.db` when Toolbelt is installed, or `~/.ai-board/tasks.db` by default). Use `AI_BOARD_TASKS_DB` (or `AI_BOARD_PIPE_DB`), `AI_BOARD_HOME`, or `--db` to choose another file. The app scans Toolbelt, `~/.ai-board`, legacy locations, Hop project workspaces (`.ai-board/tasks.db`, `tasks.db`), and custom paths so you can switch databases from the sidebar footer or **Settings**, and **Settings** also shows the active agent CLI status with a one-click **Install / Sync CLI** action. For a test window, run `open -na ".build/AI Board.app" --args --db /absolute/path/to/test-tasks.db`. Every session in the workflow needs write access to that database and its SQLite sidecars.
+The desktop app and bundled CLI store pipe tasks and reports in `~/.ai-board/tasks.db` (overridable via `AI_BOARD_HOME`, `AI_BOARD_TASKS_DB`, `AI_BOARD_PIPE_DB`, or `--db`). The app scans `~/.ai-board`, legacy `~/.toolbelt/ai-board`, Hop project workspaces (`.ai-board/tasks.db`, `tasks.db`), and custom paths so you can switch databases from the sidebar footer or **Settings**. **Settings** also includes one-click **Link CLI** (`~/.local/bin/ai-board -> /Applications/AI Board.app/Contents/MacOS/ai-board`) and **Import Legacy DBs** from `~/.toolbelt/ai-board`. For a test window, run `open -na "dist/AI Board.app" --args --db /absolute/path/to/test-tasks.db`. Every session in the workflow needs write access to that database and its SQLite sidecars.
 
 The database stores each pipe with its Hop project key, each task and session with its pipe, and every report with its task ID and attempt. The project checkout location comes from Hop.
 
@@ -120,7 +105,7 @@ The database stores each pipe with its Hop project key, each task and session wi
 
 For setup, direct session assignment, and terminal examples, see the [pipe quick start](docs/agent-pipes-quickstart.md).
 
-The current source includes `ai-board agent`. An agent can use it without the window. Install a development CLI with `make install-local PREFIX="$HOME/.toolbelt/ai-board"`, or use the `Contents/Resources/ai-board.pyz` in a desktop build that includes it. Check with `ai-board agent --help`.
+The bundled native CLI (`ai-board`, symlinked at `~/.local/bin/ai-board -> /Applications/AI Board.app/Contents/MacOS/ai-board`) includes `ai-board agent` and `ai-board mcp`. An agent can use it with or without the desktop window open. Check with `ai-board --help`.
 
 The window's **Attach Agent** prompt carries its exact CLI, database, Hop project and worker invitation. Submit it once from the agent's intended project checkout. The agent keeps the returned AI Board `session` handle for later turns. The optional external `--session-id` identifies the terminal session on the board. When omitted, the board uses the initial binding handle. To reconnect, use the saved handle or bind with the same vendor and session ID.
 
