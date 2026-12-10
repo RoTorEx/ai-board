@@ -105,7 +105,16 @@ The database stores each pipe with its Hop project key, each task and session wi
 
 For setup, direct session assignment, and terminal examples, see the [pipe quick start](docs/agent-pipes-quickstart.md).
 
-The bundled native CLI (`ai-board`, symlinked at `~/.local/bin/ai-board -> /Applications/AI Board.app/Contents/MacOS/ai-board`) includes `ai-board agent` and `ai-board mcp`. An agent can use it with or without the desktop window open. Check with `ai-board --help`.
+The bundled native CLI (`ai-board`, symlinked at `~/.local/bin/ai-board -> /Applications/AI Board.app/Contents/MacOS/ai-board`) includes `ai-board agent` and a built-in zero-dependency stdio MCP server (`ai-board mcp`). An agent can use it with or without the desktop window open. Check with `ai-board --help`.
+
+### Built-in MCP server (`ai-board mcp`)
+
+Register `/Users/<you>/.local/bin/ai-board` with args `["mcp"]` in any MCP client. The server exposes **4 compact action-dispatched tools** (`<= 4,000` bytes / `<= 1,000` tokens total schema footprint):
+
+- `board_session` — `action`: `bind | status | take | resume`
+- `board_tasks` — `action`: `assign | edit | set_readiness | request_changes | set_status | delete | report | reports`
+- `board_worker` — `action`: `status | thoughts` (live BUSY/IDLE/UNKNOWN verdict and incremental sanitized thought feed; strictly no raw tool stdout)
+- `board_tactical` — `action`: `overview | add | set | done | archive` (tactical `board.db`)
 
 The window's **Attach Agent** prompt carries its exact CLI, database, Hop project and worker invitation. Submit it once from the agent's intended project checkout. The agent keeps the returned AI Board `session` handle for later turns. The optional external `--session-id` identifies the terminal session on the board. When omitted, the board uses the initial binding handle. To reconnect, use the saved handle or bind with the same vendor and session ID.
 

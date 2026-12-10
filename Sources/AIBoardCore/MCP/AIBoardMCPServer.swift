@@ -121,8 +121,24 @@ public final class AIBoardMCPServer: @unchecked Sendable {
     // MARK: - Tool Dispatch
 
     private func callTool(name: String, arguments: [String: Any]) throws -> Any {
+        let action = try reqString(arguments, "action")
         switch name {
-        case "board_bind":
+        case "board_session":
+            return try handleSessionTool(action: action, arguments: arguments)
+        case "board_tasks":
+            return try handleTasksTool(action: action, arguments: arguments)
+        case "board_worker":
+            return try handleWorkerTool(action: action, arguments: arguments)
+        case "board_tactical":
+            return try handleTacticalTool(action: action, arguments: arguments)
+        default:
+            throw BoardError(message: "Unknown tool: \(name)")
+        }
+    }
+
+    private func handleSessionTool(action: String, arguments: [String: Any]) throws -> Any {
+        switch action {
+        case "bind":
             let pipeID = try optString(arguments, "pipe")
             let workerInv = try optString(arguments, "worker")
             let project = try optString(arguments, "project")
@@ -144,7 +160,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
                 hopBinary: hopBinary
             )
 
-        case "board_pipe_status":
+        case "status":
             let session = try optString(arguments, "session")
             let project = try optString(arguments, "project")
             let pipeSel = try optString(arguments, "pipe")
@@ -181,7 +197,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             }
             return out
 
-        case "board_take":
+        case "take":
             let session = try reqString(arguments, "session")
             let wait = try optDouble(arguments, "wait", default: 0)
             let checkout = try optString(arguments, "checkout")
@@ -195,10 +211,10 @@ public final class AIBoardMCPServer: @unchecked Sendable {
                 }
                 return ["state": "idle"]
             } catch let err as BoardError where err.isRunningTaskConflict {
-                throw BoardError(message: "this worker already has a running task; call board_resume with session \(session)")
+                throw BoardError(message: "this worker already has a running task; call board_session(action='resume') with session \(session)")
             }
 
-        case "board_resume":
+        case "resume":
             let session = try reqString(arguments, "session")
             let checkout = try optString(arguments, "checkout")
             let db = try pipeStore.connect(initialize: false)
@@ -210,7 +226,14 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             }
             return ["state": "idle"]
 
-        case "board_report":
+        default:
+            throw BoardError(message: "unsupported board_session action '\(action)'")
+        }
+    }
+
+    private func handleTasksTool(action: String, arguments: [String: Any]) throws -> Any {
+        switch action {
+        case "report":
             let session = try reqString(arguments, "session")
             let receipt = try TaskReceipt.parse(try reqString(arguments, "receipt"))
             let kindRaw = try reqString(arguments, "kind")
@@ -226,7 +249,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             let worker = try pipeStore.validateWorkerBinding(db, scope: scope, currentDirectory: targetDir)
             return try pipeStore.report(worker: worker, taskID: receipt.taskID, attempt: receipt.attempt, kind: kind, body: body, forReview: forReview)
 
-        case "board_assign":
+        case "assign":
             let session = try optString(arguments, "session")
             let pipeSel = try reqString(arguments, "pipe")
             let title = try reqString(arguments, "title")
@@ -239,14 +262,13 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             let db = try pipeStore.connect(initialize: false)
             let scope = try session.map { try pipeStore.readBinding(db, handle: $0) }
             if scope?.isWorker == true {
-                throw BoardError(message: "board_assign requires an orchestrator binding")
+                throw BoardError(message: "assign requires an orchestrator binding")
             }
             let pipeID = try scope.map { try pipeStore.resolvePipe(db, scope: $0, selector: pipeSel) } ?? pipeSel
             let author = scope?.author ?? session.map { SessionIdentity(vendor: "Unknown vendor", sessionName: "Unnamed session", sessionID: $0).label } ?? "MCP"
             return try pipeStore.enqueue(pipeID: pipeID, title: title, body: body, request: requestKey, draft: draft, author: author)
 
-        case "board_task_update":
-            let action = try reqString(arguments, "action")
+        case "edit", "set_readiness", "request_changes", "set_status", "delete":
             let pipeSel = try reqString(arguments, "pipe")
             let taskID = try optInt(arguments, "task", default: 0)
             guard taskID >= 1 else { throw BoardError(message: "parameter 'task' must be a positive integer") }
@@ -254,7 +276,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             let db = try pipeStore.connect(initialize: false)
             let scope = try session.map { try pipeStore.readBinding(db, handle: $0) }
             if scope?.isWorker == true {
-                throw BoardError(message: "board_task_update requires an orchestrator binding")
+                throw BoardError(message: "\(action) requires an orchestrator binding")
             }
             let pipeID = try scope.map { try pipeStore.resolvePipe(db, scope: $0, selector: pipeSel) } ?? pipeSel
             switch action {
@@ -283,7 +305,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
                 throw BoardError(message: "unsupported action '\(action)'")
             }
 
-        case "board_reports":
+        case "reports":
             let session = try optString(arguments, "session")
             let pipeSel = try optString(arguments, "pipe")
             let after = try optInt(arguments, "after", default: 0)
@@ -300,12 +322,19 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             }
             return ["reports": reps, "cursor": res.cursor, "workers": workers]
 
-        case "board_worker_status":
-            let session = try optString(arguments, "session")
+        default:
+            throw BoardError(message: "unsupported board_tasks action '\(action)'")
+        }
+    }
+
+    private func handleWorkerTool(action: String, arguments: [String: Any]) throws -> Any {
+        let session = try optString(arguments, "session")
+        let db = try pipeStore.connect(initialize: false)
+        let scope = try session.map { try pipeStore.readBinding(db, handle: $0) }
+        switch action {
+        case "status":
             let target = try optString(arguments, "target")
             let pipeSel = try optString(arguments, "pipe")
-            let db = try pipeStore.connect(initialize: false)
-            let scope = try session.map { try pipeStore.readBinding(db, handle: $0) }
             if let target {
                 let snap = try telemetry.peek(db: db, target: target, after: 0, limit: 1, scope: scope)
                 return snap.toJSONObject(includeThoughts: false)
@@ -320,17 +349,20 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             }
             return ["pipe_id": pipeID, "workers": refreshed]
 
-        case "board_worker_thoughts":
+        case "thoughts":
             let target = try reqString(arguments, "target")
-            let session = try optString(arguments, "session")
             let after = try optInt(arguments, "after", default: 0)
             let limit = try optInt(arguments, "limit", default: 10)
-            let db = try pipeStore.connect(initialize: false)
-            let scope = try session.map { try pipeStore.readBinding(db, handle: $0) }
             let snap = try telemetry.peek(db: db, target: target, after: after, limit: limit, scope: scope)
             return snap.toJSONObject(includeThoughts: true)
 
-        case "board_tactical_overview":
+        default:
+            throw BoardError(message: "unsupported board_worker action '\(action)'")
+        }
+    }
+
+    private func handleTacticalTool(action: String, arguments: [String: Any]) throws -> Any {
+        if action == "overview" {
             let itemID = try optString(arguments, "id")
             let project = try optString(arguments, "project")
             let zoom = try optString(arguments, "zoom") ?? (itemID != nil ? "item" : (project != nil ? "features" : "focus"))
@@ -350,61 +382,56 @@ public final class AIBoardMCPServer: @unchecked Sendable {
                 out["item"] = try tacticalStore.getItem(db, id: itemID).toJSONObject()
             }
             return out
-
-        case "board_tactical_upsert":
-            let action = try reqString(arguments, "action")
-            let actor = try optString(arguments, "actor") ?? ProcessInfo.processInfo.environment["AI_BOARD_ACTOR"] ?? "mcp"
-            if action == "archive" {
-                var ids = try optStringArray(arguments, "ids") ?? []
-                if ids.isEmpty, let single = try optString(arguments, "id") { ids = [single] }
-                let archived = try tacticalStore.archive(
-                    ids: ids, project: try optString(arguments, "project"),
-                    before: try optString(arguments, "before"), actor: actor
-                )
-                return ["action": "archive", "archived": archived]
-            }
-            guard action == "add" || action == "set" || action == "done" else {
-                throw BoardError(message: "unsupported tactical action '\(action)'")
-            }
-            var req = TacticalUpsertRequest()
-            req.id = (action == "set" || action == "done") ? try reqString(arguments, "id") : try optString(arguments, "id")
-            req.project = try optString(arguments, "project")
-            if let rawLevel = try optString(arguments, "level") {
-                guard let lvl = TacticalLevel(rawValue: rawLevel) else { throw BoardError(message: "invalid level '\(rawLevel)'") }
-                req.level = lvl
-            }
-            req.parentID = try optString(arguments, "parent_id")
-            req.title = try optString(arguments, "title")
-            if action == "done" {
-                req.status = (try optBool(arguments, "verified", default: false)) ? .verified : .done
-            } else if let rawStatus = try optString(arguments, "status") {
-                guard let st = TacticalStatus(rawValue: rawStatus) else { throw BoardError(message: "invalid status '\(rawStatus)'") }
-                req.status = st
-            }
-            if arguments["priority"] != nil && !(arguments["priority"] is NSNull) {
-                let p = try optInt(arguments, "priority", default: 0)
-                guard (1...5).contains(p) else {
-                    throw BoardError(message: "priority must be an integer between 1 and 5")
-                }
-                req.priority = p
-            }
-            req.owner = try optString(arguments, "owner")
-            req.ref = try optString(arguments, "ref")
-            req.briefPath = try optString(arguments, "brief_path")
-            req.sessionID = try optString(arguments, "session_id")
-            req.target = try optString(arguments, "target")
-            req.evidence = try optStringArray(arguments, "evidence") ?? []
-            req.next = try optStringArray(arguments, "next") ?? []
-            req.clearEvidence = try optBool(arguments, "clear_evidence", default: false)
-            req.clearNext = try optBool(arguments, "clear_next", default: false)
-            req.milestones = try optString(arguments, "milestones")
-            req.actor = actor
-            let saved = try tacticalStore.save(req, creating: action == "add", actionOverride: action == "done" ? req.status?.rawValue : nil)
-            return ["action": action, "id": saved.id, "item": saved.toJSONObject()]
-
-        default:
-            throw BoardError(message: "Unknown tool: \(name)")
         }
+
+        let actor = try optString(arguments, "actor") ?? ProcessInfo.processInfo.environment["AI_BOARD_ACTOR"] ?? "mcp"
+        if action == "archive" {
+            var ids = try optStringArray(arguments, "ids") ?? []
+            if ids.isEmpty, let single = try optString(arguments, "id") { ids = [single] }
+            let archived = try tacticalStore.archive(
+                ids: ids, project: try optString(arguments, "project"),
+                before: try optString(arguments, "before"), actor: actor
+            )
+            return ["action": "archive", "archived": archived]
+        }
+        guard action == "add" || action == "set" || action == "done" else {
+            throw BoardError(message: "unsupported board_tactical action '\(action)'")
+        }
+        var req = TacticalUpsertRequest()
+        req.id = (action == "set" || action == "done") ? try reqString(arguments, "id") : try optString(arguments, "id")
+        req.project = try optString(arguments, "project")
+        if let rawLevel = try optString(arguments, "level") {
+            guard let lvl = TacticalLevel(rawValue: rawLevel) else { throw BoardError(message: "invalid level '\(rawLevel)'") }
+            req.level = lvl
+        }
+        req.parentID = try optString(arguments, "parent_id")
+        req.title = try optString(arguments, "title")
+        if action == "done" {
+            req.status = (try optBool(arguments, "verified", default: false)) ? .verified : .done
+        } else if let rawStatus = try optString(arguments, "status") {
+            guard let st = TacticalStatus(rawValue: rawStatus) else { throw BoardError(message: "invalid status '\(rawStatus)'") }
+            req.status = st
+        }
+        if arguments["priority"] != nil && !(arguments["priority"] is NSNull) {
+            let p = try optInt(arguments, "priority", default: 0)
+            guard (1...5).contains(p) else {
+                throw BoardError(message: "priority must be an integer between 1 and 5")
+            }
+            req.priority = p
+        }
+        req.owner = try optString(arguments, "owner")
+        req.ref = try optString(arguments, "ref")
+        req.briefPath = try optString(arguments, "brief_path")
+        req.sessionID = try optString(arguments, "session_id")
+        req.target = try optString(arguments, "target")
+        req.evidence = try optStringArray(arguments, "evidence") ?? []
+        req.next = try optStringArray(arguments, "next") ?? []
+        req.clearEvidence = try optBool(arguments, "clear_evidence", default: false)
+        req.clearNext = try optBool(arguments, "clear_next", default: false)
+        req.milestones = try optString(arguments, "milestones")
+        req.actor = actor
+        let saved = try tacticalStore.save(req, creating: action == "add", actionOverride: action == "done" ? req.status?.rawValue : nil)
+        return ["action": action, "id": saved.id, "item": saved.toJSONObject()]
     }
 
     // MARK: - Argument Extractors
@@ -476,7 +503,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
         return text
     }
 
-    // MARK: - Tool Schema Catalog (12 Typed Tools)
+    // MARK: - Compact Tool Schema Catalog (4 Action-Dispatched Tools, <= 4,000 bytes)
 
     private static let toolSchemasByName: [String: Set<String>] = {
         var map: [String: Set<String>] = [:]
@@ -491,148 +518,65 @@ public final class AIBoardMCPServer: @unchecked Sendable {
     }()
 
     public static func makeToolDefinitions() -> [[String: Any]] {
-        [
+        let s: [String: Any] = ["type": "string"]
+        let b: [String: Any] = ["type": "boolean"]
+        let i: [String: Any] = ["type": "integer"]
+        let n: [String: Any] = ["type": "number"]
+        let sa: [String: Any] = ["type": "array", "items": s]
+
+        return [
             tool(
-                name: "board_bind",
-                description: "Bind a worker or orchestrator session to an AI Board pipe or Hop project, returning an A-... session handle.",
+                name: "board_session",
+                description: "Pipe sessions (bind, status, take, resume).",
                 properties: [
-                    "pipe": ["type": "string", "description": "Pipe ID (P-...) to bind as worker or orchestrator."],
-                    "worker": ["type": "string", "description": "Legacy worker invitation (W-...)."],
-                    "project": ["type": "string", "description": "Hop project key or unambiguous name."],
+                    "action": ["type": "string", "enum": ["bind", "status", "take", "resume"]],
+                    "session": s, "pipe": s, "worker": s, "project": s,
                     "role": ["type": "string", "enum": ["worker", "orchestrator"]],
-                    "checkout": ["type": "string", "description": "Worker checkout directory path."],
-                    "vendor": ["type": "string"], "session_name": ["type": "string"],
-                    "session_id": ["type": "string"], "journal": ["type": "string"]
+                    "vendor": s, "session_name": s, "session_id": s, "checkout": s, "journal": s,
+                    "include_tasks": b, "after": i, "limit": i, "wait": n
                 ],
-                required: [],
+                required: ["action"],
                 readOnly: false, destructive: false, idempotent: false
             ),
             tool(
-                name: "board_pipe_status",
-                description: "Inspect pipe counts, active workers with live status, and optionally task summaries for a pipe or project.",
+                name: "board_tasks",
+                description: "Pipe tasks & reports.",
                 properties: [
-                    "session": ["type": "string"], "project": ["type": "string"], "pipe": ["type": "string"],
-                    "include_tasks": ["type": "boolean"],
-                    "after": ["type": "integer", "minimum": 0],
-                    "limit": ["type": "integer", "minimum": 1, "maximum": 100]
-                ],
-                required: [],
-                readOnly: true, destructive: false, idempotent: true
-            ),
-            tool(
-                name: "board_take",
-                description: "Claim the next queued task for a bound worker session and return its TASK.ATTEMPT receipt and Markdown brief.",
-                properties: [
-                    "session": ["type": "string"],
-                    "wait": ["type": "number", "minimum": 0, "maximum": 300],
-                    "checkout": ["type": "string"]
-                ],
-                required: ["session"],
-                readOnly: false, destructive: false, idempotent: false
-            ),
-            tool(
-                name: "board_resume",
-                description: "Recover the currently running task and receipt for a bound worker session.",
-                properties: ["session": ["type": "string"], "checkout": ["type": "string"]],
-                required: ["session"],
-                readOnly: true, destructive: false, idempotent: true
-            ),
-            tool(
-                name: "board_report",
-                description: "Submit a progress, blocked, or done report for a claimed TASK.ATTEMPT receipt (optionally requesting review).",
-                properties: [
-                    "session": ["type": "string"],
-                    "receipt": ["type": "string"],
-                    "kind": ["type": "string", "enum": ["progress", "blocked", "done"]],
-                    "body": ["type": "string"],
-                    "for_review": ["type": "boolean"],
-                    "checkout": ["type": "string"]
-                ],
-                required: ["session", "receipt", "kind", "body"],
-                readOnly: false, destructive: false, idempotent: true
-            ),
-            tool(
-                name: "board_assign",
-                description: "Create a ready task or draft in a pipe with a Markdown brief (replay-safe when request is provided).",
-                properties: [
-                    "session": ["type": "string"], "pipe": ["type": "string"], "title": ["type": "string"],
-                    "body": ["type": "string"], "draft": ["type": "boolean"], "request": ["type": "string"]
-                ],
-                required: ["pipe", "title"],
-                readOnly: false, destructive: false, idempotent: true
-            ),
-            tool(
-                name: "board_task_update",
-                description: "Update an existing pipe task: edit title/body, set readiness, request changes, change status, or delete.",
-                properties: [
-                    "action": ["type": "string", "enum": ["edit", "set_readiness", "request_changes", "set_status", "delete"]],
-                    "pipe": ["type": "string"], "task": ["type": "integer", "minimum": 1],
-                    "session": ["type": "string"], "title": ["type": "string"], "body": ["type": "string"],
-                    "ready": ["type": "boolean"],
+                    "action": ["type": "string", "enum": ["assign", "edit", "set_readiness", "request_changes", "set_status", "delete", "report", "reports"]],
+                    "session": s, "pipe": s, "task": i,
+                    "title": s, "body": s, "request": s, "agent": s, "receipt": s, "checkout": s,
+                    "draft": b, "ready": b, "for_review": b,
                     "status": ["type": "string", "enum": TaskStatus.allCases.map(\.rawValue)],
-                    "agent": ["type": "string"]
+                    "kind": ["type": "string", "enum": ["progress", "blocked", "done"]],
+                    "after": i, "limit": i, "wait": n
                 ],
-                required: ["action", "pipe", "task"],
+                required: ["action"],
                 readOnly: false, destructive: true, idempotent: false
             ),
             tool(
-                name: "board_reports",
-                description: "Read incremental worker reports after a cursor for one pipe, along with live worker summaries.",
+                name: "board_worker",
+                description: "Live worker status & sanitized thoughts (no raw stdout).",
                 properties: [
-                    "session": ["type": "string"], "pipe": ["type": "string"],
-                    "after": ["type": "integer", "minimum": 0],
-                    "limit": ["type": "integer", "minimum": 1, "maximum": 100],
-                    "wait": ["type": "number", "minimum": 0, "maximum": 300]
+                    "action": ["type": "string", "enum": ["status", "thoughts"]],
+                    "target": s, "pipe": s, "session": s, "after": i, "limit": i
                 ],
-                required: [],
+                required: ["action"],
                 readOnly: true, destructive: false, idempotent: true
             ),
             tool(
-                name: "board_worker_status",
-                description: "Check live worker liveness verdict (BUSY/IDLE/UNKNOWN), active tool, and last activity without raw tool stdout.",
-                properties: ["target": ["type": "string"], "pipe": ["type": "string"], "session": ["type": "string"]],
-                required: [],
-                readOnly: true, destructive: false, idempotent: true
-            ),
-            tool(
-                name: "board_worker_thoughts",
-                description: "Read incremental sanitized worker thoughts and tool milestones after a cursor (strictly no raw tool stdout).",
+                name: "board_tactical",
+                description: "Tactical board.db (overview, add, set, done, archive).",
                 properties: [
-                    "target": ["type": "string"], "session": ["type": "string"],
-                    "after": ["type": "integer", "minimum": 0],
-                    "limit": ["type": "integer", "minimum": 1, "maximum": 100]
-                ],
-                required: ["target"],
-                readOnly: true, destructive: false, idempotent: true
-            ),
-            tool(
-                name: "board_tactical_overview",
-                description: "Read the tactical board (board.db): focus attention view, project features, business portfolio, or one item's details.",
-                properties: [
+                    "action": ["type": "string", "enum": ["overview", "add", "set", "done", "archive"]],
                     "zoom": ["type": "string", "enum": ["focus", "features", "business", "item"]],
-                    "project": ["type": "string"], "id": ["type": "string"], "all": ["type": "boolean"]
-                ],
-                required: [],
-                readOnly: true, destructive: false, idempotent: true
-            ),
-            tool(
-                name: "board_tactical_upsert",
-                description: "Mutate the tactical board (board.db): add an item, update fields, mark done/verified, or archive items.",
-                properties: [
-                    "action": ["type": "string", "enum": ["add", "set", "done", "archive"]],
-                    "id": ["type": "string"], "ids": ["type": "array", "items": ["type": "string"]],
-                    "title": ["type": "string"], "project": ["type": "string"],
+                    "id": s, "ids": sa, "title": s, "project": s,
                     "level": ["type": "string", "enum": TacticalLevel.allCases.map(\.rawValue)],
-                    "parent_id": ["type": "string"],
+                    "parent_id": s,
                     "status": ["type": "string", "enum": TacticalStatus.allCases.map(\.rawValue)],
-                    "priority": ["type": "integer", "minimum": 1, "maximum": 5],
-                    "owner": ["type": "string"], "ref": ["type": "string"], "brief_path": ["type": "string"],
-                    "session_id": ["type": "string"], "target": ["type": "string"],
-                    "evidence": ["type": "array", "items": ["type": "string"]],
-                    "next": ["type": "array", "items": ["type": "string"]],
-                    "clear_evidence": ["type": "boolean"], "clear_next": ["type": "boolean"],
-                    "milestones": ["type": "string"], "verified": ["type": "boolean"],
-                    "before": ["type": "string"], "actor": ["type": "string"]
+                    "priority": i, "owner": s, "ref": s, "brief_path": s, "session_id": s, "target": s,
+                    "evidence": sa, "next": sa,
+                    "all": b, "clear_evidence": b, "clear_next": b, "verified": b,
+                    "milestones": s, "before": s, "actor": s
                 ],
                 required: ["action"],
                 readOnly: false, destructive: false, idempotent: false

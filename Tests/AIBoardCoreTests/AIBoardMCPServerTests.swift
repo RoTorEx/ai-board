@@ -27,7 +27,7 @@ final class AIBoardMCPServerTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
     }
 
-    func testProtocolHandshakeNotificationsErrorsAndSchema() throws {
+    func testProtocolHandshakeNotificationsErrorsAndCompactSchemaBudget() throws {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }
         let server = AIBoardMCPServer(paths: AIBoardPaths(home: tmp))
@@ -50,8 +50,18 @@ final class AIBoardMCPServerTests: XCTestCase {
         let listResp = try XCTUnwrap(send(server, ["jsonrpc": "2.0", "id": 3, "method": "tools/list"]))
         let listRes = try XCTUnwrap(listResp["result"] as? [String: Any])
         let tools = try XCTUnwrap(listRes["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 12)
+        let names = tools.compactMap { $0["name"] as? String }
+        XCTAssertEqual(names, ["board_session", "board_tasks", "board_worker", "board_tactical"])
+
+        // Enforce compact schema budget: <= 3,600 compact bytes (guarantees <= 4,000 bytes even with pretty spacing / <= 1,000 tokens).
+        let toolsData = try JSONSerialization.data(withJSONObject: tools, options: [.sortedKeys])
+        XCTAssertLessThanOrEqual(toolsData.count, 3600, "MCP tools schema exceeded 3,600 compact byte budget: \(toolsData.count) bytes")
+
         for t in tools {
+            let schema = try XCTUnwrap(t["inputSchema"] as? [String: Any])
+            XCTAssertEqual(schema["type"] as? String, "object")
+            XCTAssertEqual(schema["additionalProperties"] as? Bool, false)
+            XCTAssertEqual(schema["required"] as? [String], ["action"])
             let ann = try XCTUnwrap(t["annotations"] as? [String: Any])
             XCTAssertEqual(ann["openWorldHint"] as? Bool, false)
             XCTAssertNotNil(ann["readOnlyHint"])
@@ -74,12 +84,12 @@ final class AIBoardMCPServerTests: XCTestCase {
 
         let unknownParam = try XCTUnwrap(send(server, [
             "jsonrpc": "2.0", "id": 6, "method": "tools/call",
-            "params": ["name": "board_take", "arguments": ["session": "A-0", "bogus": 1]]
+            "params": ["name": "board_session", "arguments": ["action": "take", "session": "A-0", "bogus": 1]]
         ]))
         XCTAssertEqual((unknownParam["error"] as? [String: Any])?["code"] as? Int, -32602)
     }
 
-    func testAllTwelveToolsEndToEnd() throws {
+    func testAllFourCompactToolsEndToEnd() throws {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }
         let proj = tmp.appending(path: "repo")
@@ -96,51 +106,80 @@ final class AIBoardMCPServerTests: XCTestCase {
         let pipeID = try XCTUnwrap(pipeStore.createPipe(project: "personal/repo", name: "Sprint")["id"] as? String)
         let server = AIBoardMCPServer(paths: paths, hopBinary: hop)
 
-        let orch = try callTool(server, name: "board_bind", arguments: [
-            "pipe": pipeID, "role": "orchestrator", "vendor": "Claude", "session_name": "Lead"
+        let orch = try callTool(server, name: "board_session", arguments: [
+            "action": "bind", "pipe": pipeID, "role": "orchestrator", "vendor": "Claude", "session_name": "Lead"
         ])
-        let worker = try callTool(server, name: "board_bind", arguments: [
-            "pipe": pipeID, "role": "worker", "checkout": proj.path,
+        let worker = try callTool(server, name: "board_session", arguments: [
+            "action": "bind", "pipe": pipeID, "role": "worker", "checkout": proj.path,
             "vendor": "Codex", "session_name": "W1", "session_id": "mcp-w1"
         ])
         let orchSession = try XCTUnwrap(orch["session"] as? String)
         let workerSession = try XCTUnwrap(worker["session"] as? String)
         let memberID = try XCTUnwrap(worker["member_id"] as? String)
 
-        let assigned = try callTool(server, name: "board_assign", arguments: [
-            "session": orchSession, "pipe": "Sprint", "title": "MCP task", "body": "## Goal\nVerify", "draft": true, "request": "r1"
+        let assigned = try callTool(server, name: "board_tasks", arguments: [
+            "action": "assign", "session": orchSession, "pipe": "Sprint",
+            "title": "MCP task", "body": "## Goal\nVerify", "draft": true, "request": "r1"
         ])
         let taskID = try XCTUnwrap(assigned["id"] as? Int)
-        _ = try callTool(server, name: "board_task_update", arguments: [
-            "session": orchSession, "action": "set_readiness", "pipe": "Sprint", "task": taskID, "ready": true
+        _ = try callTool(server, name: "board_tasks", arguments: [
+            "action": "edit", "session": orchSession, "pipe": "Sprint",
+            "task": taskID, "title": "MCP task v2", "body": "## Goal\nVerify compact MCP"
+        ])
+        _ = try callTool(server, name: "board_tasks", arguments: [
+            "action": "set_readiness", "session": orchSession, "pipe": "Sprint", "task": taskID, "ready": true
         ])
 
-        let claimed = try callTool(server, name: "board_take", arguments: ["session": workerSession])
+        let claimed = try callTool(server, name: "board_session", arguments: ["action": "take", "session": workerSession])
         XCTAssertEqual(claimed["receipt"] as? String, "\(taskID).1")
-        let resumed = try callTool(server, name: "board_resume", arguments: ["session": workerSession])
+        let resumed = try callTool(server, name: "board_session", arguments: ["action": "resume", "session": workerSession])
         XCTAssertEqual(resumed["receipt"] as? String, "\(taskID).1")
 
         _ = WorkerTelemetryService(paths: paths).pulse(sessionID: "mcp-w1", event: .preTool, tool: "Bash(swift test)", callID: "t1")
-        let wStatus = try callTool(server, name: "board_worker_status", arguments: ["session": orchSession, "target": memberID])
+        let wStatus = try callTool(server, name: "board_worker", arguments: ["action": "status", "session": orchSession, "target": memberID])
         XCTAssertEqual(wStatus["verdict"] as? String, "BUSY")
-        let wThoughts = try callTool(server, name: "board_worker_thoughts", arguments: ["session": orchSession, "target": String(taskID)])
+        let wThoughts = try callTool(server, name: "board_worker", arguments: ["action": "thoughts", "session": orchSession, "target": String(taskID)])
         XCTAssertEqual((wThoughts["thoughts"] as? [[String: Any]])?.count, 1)
 
-        _ = try callTool(server, name: "board_report", arguments: [
-            "session": workerSession, "receipt": "\(taskID).1", "kind": "done", "body": "Done", "for_review": true
+        _ = try callTool(server, name: "board_tasks", arguments: [
+            "action": "report", "session": workerSession, "receipt": "\(taskID).1", "kind": "done", "body": "Done", "for_review": true
         ])
-        let reps = try callTool(server, name: "board_reports", arguments: ["session": orchSession, "pipe": "Sprint"])
+        let reps = try callTool(server, name: "board_tasks", arguments: ["action": "reports", "session": orchSession, "pipe": "Sprint"])
         XCTAssertEqual((reps["reports"] as? [[String: Any]])?.count, 1)
 
-        let pStatus = try callTool(server, name: "board_pipe_status", arguments: ["session": orchSession, "pipe": "Sprint"])
+        let pStatus = try callTool(server, name: "board_session", arguments: ["action": "status", "session": orchSession, "pipe": "Sprint"])
         XCTAssertEqual((pStatus["tasks"] as? [[String: Any]])?.first?["status"] as? String, "waiting_review")
 
-        let tacAdd = try callTool(server, name: "board_tactical_upsert", arguments: [
-            "action": "add", "title": "Ship Swift rewrite", "project": "ai-board", "status": "in_progress", "priority": 1
+        // Also exercise request_changes, set_status, and delete on a second task
+        let second = try callTool(server, name: "board_tasks", arguments: [
+            "action": "assign", "session": orchSession, "pipe": "Sprint", "title": "Throwaway", "body": "Body"
+        ])
+        let secondID = try XCTUnwrap(second["id"] as? Int)
+        _ = try callTool(server, name: "board_tasks", arguments: [
+            "action": "request_changes", "session": orchSession, "pipe": "Sprint", "task": secondID, "body": "Add test"
+        ])
+        _ = try callTool(server, name: "board_tasks", arguments: [
+            "action": "set_status", "session": orchSession, "pipe": "Sprint", "task": secondID, "status": "done"
+        ])
+        _ = try callTool(server, name: "board_tasks", arguments: [
+            "action": "delete", "session": orchSession, "pipe": "Sprint", "task": secondID
+        ])
+
+        // Tactical board: add, set, overview, done, archive
+        let tacAdd = try callTool(server, name: "board_tactical", arguments: [
+            "action": "add", "title": "Ship compact MCP", "project": "ai-board", "status": "in_progress", "priority": 1
         ])
         let itemID = try XCTUnwrap(tacAdd["id"] as? String)
         XCTAssertEqual(itemID, "B-01")
-        let tacOv = try callTool(server, name: "board_tactical_overview", arguments: ["project": "ai-board"])
-        XCTAssertTrue((tacOv["text"] as? String ?? "").contains("Ship Swift rewrite"))
+        _ = try callTool(server, name: "board_tactical", arguments: [
+            "action": "set", "id": itemID, "next": ["Register in all clients"]
+        ])
+        let tacOv = try callTool(server, name: "board_tactical", arguments: ["action": "overview", "project": "ai-board"])
+        XCTAssertTrue((tacOv["text"] as? String ?? "").contains("Ship compact MCP"))
+        _ = try callTool(server, name: "board_tactical", arguments: [
+            "action": "done", "id": itemID, "verified": true, "evidence": ["Schema <= 4000 bytes"]
+        ])
+        let tacArch = try callTool(server, name: "board_tactical", arguments: ["action": "archive", "id": itemID])
+        XCTAssertEqual((tacArch["archived"] as? [String])?.first, itemID)
     }
 }

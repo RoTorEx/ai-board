@@ -65,6 +65,11 @@ Any MCP-compatible agent client can invoke AI Board directly through typed tools
 }
 ~~~
 
-Core MCP tools cover the full pipe lifecycle (`board_bind`, `board_pipe_status`, `board_take`, `board_resume`, `board_report`, `board_assign`, `board_task_update`, `board_reports`), live worker inspection (`board_worker_status`, `board_worker_thoughts`), and the tactical board (`board_tactical_overview`, `board_tactical_upsert`).
+The server exposes **4 compact action-dispatched tools** (`<= 4,000` bytes / `<= 1,000` tokens total schema footprint):
+
+- `board_session` (`action`: `bind | status | take | resume`)
+- `board_tasks` (`action`: `assign | edit | set_readiness | request_changes | set_status | delete | report | reports`)
+- `board_worker` (`action`: `status | thoughts`)
+- `board_tactical` (`action`: `overview | add | set | done | archive`)
 
 Keep the brief in Markdown with **Goal**, **Constraints**, **Verify**, and **Report** sections. Use the CLI's JSON fields for task IDs, statuses, and receipts. See the [brief template and benchmark](benchmarks/agent-handoff-2026-12-08/report.md#recommended-handoff-format) and the [full CLI reference](../README.md#agent-cli).

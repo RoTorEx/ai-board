@@ -6,7 +6,7 @@
 - Unify default runtime storage under `~/.ai-board/` (`tasks.db` and `board.db`, overridable via `AI_BOARD_HOME`), bundle `ai-board` inside `AI Board.app/Contents/MacOS/ai-board` with `~/.local/bin/ai-board` symlink (plus 1-click **Link CLI** in Settings), and add non-destructive SQLite Online Backup API migration (`ai-board import-legacy` and Settings button) from legacy `~/.toolbelt/ai-board/`.
 - Add instant live App ↔ CLI/MCP synchronization via `DistributedNotificationCenter` (`com.rotorex.aiboard.boardChanged`) with leak-free observer cleanup.
 - Add event-driven live worker visibility and sanitized thought feeds (`WorkerTelemetryService.swift`, `JournalParser.swift`): backward-compatible `tasks.db` migration (`pipe_members` telemetry columns and capped `worker_thoughts` table), sub-12 ms native `ai-board agent pulse`, incremental 5-client JSONL tail ingestion (`claude`, `codex`, `kimi`, `qwen`, `antigravity`) stripping raw tool stdout, cursor-based `ai-board agent peek`, enriched `agent status` / `agent reports`, and live status badges + collapsible thought feeds in `AI Board.app`.
-- Add built-in zero-dependency stdio MCP server (`ai-board mcp`, `AIBoardMCPServer.swift`) exposing 12 typed tools with explicit JSON schemas and MCP annotations across pipes, live worker visibility, and the tactical board.
+- Add built-in zero-dependency stdio MCP server (`ai-board mcp`, `AIBoardMCPServer.swift`) exposing 4 compact action-dispatched tools (`board_session`, `board_tasks`, `board_worker`, `board_tactical`) within a `<= 4,000` byte (`<= 1,000` token) schema budget, with explicit JSON schemas and MCP annotations across pipes, live worker visibility, and the tactical board.
 
 ## [0.2.2] - 2026-12-10
 

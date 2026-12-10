@@ -9,7 +9,7 @@ AI Board is a single-package Swift 6 macOS application and bundled CLI (`AI Boar
      - `Domain/{PipeDomain,TelemetryDomain,TacticalDomain}.swift` — `Sendable` DDD models
      - `Storage/{FileSync,SQLiteConnection,PipeStore,TacticalStore}.swift` — WAL SQLite repositories & Online Backup API migration
      - `Telemetry/{JournalParser,WorkerTelemetryService}.swift` — 5-client incremental JSONL tail parser & fast-path `pulse`/`peek`
-     - `MCP/AIBoardMCPServer.swift` — 12-tool zero-dependency stdio JSON-RPC 2.0 MCP server
+     - `MCP/AIBoardMCPServer.swift` — compact 4-tool (`<= 4,000` bytes) zero-dependency stdio JSON-RPC 2.0 MCP server
    - Native desktop app (`Sources/AIBoardApp/`): calls `AIBoardCore` directly in-process.
    - Bundled CLI (`Sources/AIBoardCLI/main.swift`): shipped at `AI Board.app/Contents/MacOS/ai-board` and symlinked at `~/.local/bin/ai-board`.
    - Architecture truth: [BUSINESS.md](BUSINESS.md), quick start: [docs/agent-pipes-quickstart.md](docs/agent-pipes-quickstart.md).

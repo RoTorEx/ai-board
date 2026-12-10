@@ -9,7 +9,7 @@ AI Board is a native macOS desktop app and bundled CLI (`AI Board.app` + `ai-boa
      - `AIBoardCore` — shared domain models, SQLite WAL storage, live telemetry/journal parser, and built-in stdio MCP server.
      - `AIBoardApp` — native SwiftUI macOS desktop app calling `AIBoardCore` directly in-process (zero subprocesses for board reads or writes).
      - `ai-board` (`AIBoardCLI`) — native CLI executable bundled inside `AI Board.app/Contents/MacOS/ai-board` and linked at `~/.local/bin/ai-board`.
-     - `AIBoardCoreTests` — automated XCTest suite covering pipes, telemetry, 5 client journals, migrations, concurrent WAL access, tactical board, and all 12 MCP tools.
+     - `AIBoardCoreTests` — automated XCTest suite covering pipes, telemetry, 5 client journals, migrations, concurrent WAL access, tactical board, and all 4 compacted MCP tools (including a schema byte-budget regression guard).
 2. **One unified home directory (`~/.ai-board/`):**
    - Overridable via `AI_BOARD_HOME` (or per-DB `AI_BOARD_TASKS_DB` / `AI_BOARD_DB` / `--db`).
    - Stores `tasks.db` (pipes, named orchestrators/workers, task briefs, reports, live telemetry) and `board.db` (tactical terminal board).
@@ -25,7 +25,7 @@ AI Board is a native macOS desktop app and bundled CLI (`AI Board.app` + `ai-boa
    - `ai-board agent pulse` is fail-open, never creates missing databases, performs zero writes for non-board sessions (~8.7 ms cold-start CLI), and never runs recursive filesystem scans on the hot hook path (~11.9 ms bound worker).
    - On-demand `agent peek` and `AI Board.app` incrementally tail local client journals (`claude`, `codex`, `kimi`, `qwen`, `antigravity`) with a 64 KB cap per turn, stripping all raw tool stdout/stderr, capping rolling thoughts at 100 entries per worker, and deduplicating by SHA-256 `source_hash`.
 6. **Built-in zero-dependency stdio MCP server (`ai-board mcp`):**
-   - Exposes 12 typed `board_*` tools across pipes, live worker visibility, and the tactical board over newline-delimited JSON-RPC 2.0 stdio with explicit schemas, MCP annotations, silent notifications, and strict unknown-argument rejection.
+   - Exposes 4 compact action-dispatched tools (`board_session`, `board_tasks`, `board_worker`, `board_tactical`) covering pipes, live worker visibility, and the tactical board over newline-delimited JSON-RPC 2.0 stdio — strictly `<= 4,000` bytes (`<= 1,000` tokens) total schema size, with explicit schemas, MCP annotations, silent notifications, and strict unknown-argument rejection.
 7. **Self-contained local distribution:**
    - Single macOS bundle (`scripts/bundle-app.sh` → `dist/AI Board.app` containing both `AI Board` and `ai-board`, codesigned and verified).
    - `make install-local` installs `/Applications/AI Board.app` via `ditto`, verifies the signature, and symlinks `~/.local/bin/ai-board -> /Applications/AI Board.app/Contents/MacOS/ai-board`.
