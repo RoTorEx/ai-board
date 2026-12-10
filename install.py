@@ -26,8 +26,9 @@ def install(target, launcher=None):
             stream.write(b"#!/usr/bin/env python3\n")
             with zipfile.ZipFile(stream, "w") as archive:
                 archive.write(source / "ai-board", "__main__.py")
-                for path in sorted((source / "aiboard").glob("*.py")):
-                    archive.write(path, str(path.relative_to(source)))
+                for path in sorted((source / "aiboard").rglob("*.py")):
+                    if "__pycache__" not in path.parts:
+                        archive.write(path, str(path.relative_to(source)))
         temporary.chmod(0o755)
         os.replace(temporary, target)
     finally:

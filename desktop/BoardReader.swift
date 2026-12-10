@@ -19,11 +19,21 @@ final class BoardReader {
     let identity: FileIdentity
     private let handle: OpaquePointer
     private var cache: CachedSnapshot?
-    private let timestamps: ISO8601DateFormatter = {
+    private let fractionalTimestamps: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
     }()
+    private let wholeTimestamps: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
+    private func parseDate(_ raw: String?) -> Date? {
+        guard let raw, !raw.isEmpty else { return nil }
+        return fractionalTimestamps.date(from: raw) ?? wholeTimestamps.date(from: raw)
+    }
 
     static func probeDatabase(at path: String) -> DatabaseProbe? {
         var metadata = stat()
@@ -35,10 +45,10 @@ final class BoardReader {
         var connection: OpaquePointer?
         let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW
         guard sqlite3_open_v2(resolved, &connection, flags, nil) == SQLITE_OK, let connection else {
-            if let connection { sqlite3_close(connection) }
+            if let connection { sqlite3_close_v2(connection) }
             return nil
         }
-        defer { sqlite3_close(connection) }
+        defer { sqlite3_close_v2(connection) }
         sqlite3_busy_timeout(connection, 500)
         func scalarInt(_ sql: String) -> Int? {
             var stmt: OpaquePointer?
@@ -80,7 +90,7 @@ final class BoardReader {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW
         let result = sqlite3_open_v2(resolved, &connection, flags, nil)
         guard result == SQLITE_OK, let connection else {
-            if let connection { sqlite3_close(connection) }
+            if let connection { sqlite3_close_v2(connection) }
             throw BoardError(message: "Could not open the board database. \(String(cString: sqlite3_errstr(result)))")
         }
         self.identity = identity
@@ -93,7 +103,7 @@ final class BoardReader {
         }
     }
 
-    deinit { sqlite3_close(handle) }
+    deinit { sqlite3_close_v2(handle) }
 
     func snapshot(_ selection: BoardSelection, now: Date = Date()) throws -> ProjectSnapshot {
         // Check before BEGIN. A later commit is picked up on the next refresh.
@@ -104,7 +114,12 @@ final class BoardReader {
         }
 
         try execute("BEGIN")
-        defer { try? execute("ROLLBACK") }
+        var committed = false
+        defer {
+            if !committed {
+                try? execute("ROLLBACK")
+            }
+        }
         let columns = Set(try query("PRAGMA table_info(pipe_tasks)", map: { $0.string(1) }))
         let named = try columns.contains("member_id") && !query(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pipe_members'", map: { $0.int(0) }
@@ -121,6 +136,7 @@ final class BoardReader {
                                      projectOrchestrators: projectOrchestrators,
                                      activity: activity, attention: attention)
         try execute("COMMIT")
+        committed = true
         cache = CachedSnapshot(selection: selection, version: version,
                                expiresAt: summaries.compactMap(\.expiry).min(), snapshot: result)
         return result
@@ -199,7 +215,7 @@ final class BoardReader {
                 if let attached, agg.latestAttached.map({ attached > $0 }) ?? true {
                     agg.latestAttached = attached
                 }
-                if let expiry = waitingUntil.flatMap(timestamps.date(from:)), expiry > now {
+                if let expiry = parseDate(waitingUntil), expiry > now {
                     agg.waiting += 1
                     if agg.latestWaiting.map({ expiry > $0 }) ?? true {
                         agg.latestWaiting = expiry
@@ -223,7 +239,7 @@ final class BoardReader {
             """, [.text(project)]) { row in
                 let id = row.string(0)
                 let agg = byPipe[id]
-                let legacyExpiry = row.text(10).flatMap(timestamps.date(from:)).flatMap { $0 > now ? $0 : nil }
+                let legacyExpiry = parseDate(row.text(10)).flatMap { $0 > now ? $0 : nil }
                 let expiry = [legacyExpiry, agg?.latestWaiting].compactMap { $0 }.max()
                 let attachedAt = agg?.latestAttached ?? row.text(9)
                 let activeAgents = (agg?.active ?? 0) > 0 ? (agg?.active ?? 0) : (attachedAt != nil ? 1 : 0)
@@ -281,11 +297,14 @@ final class BoardReader {
             ORDER BY \(order) LIMIT ?
             """, params) { row in
                 PipeTask(id: row.int(0), title: row.string(1), status: row.string(2), attempt: row.int(3),
-                         createdAt: row.text(4).flatMap(timestamps.date(from:)), createdBy: row.text(5),
+                         createdAt: parseDate(row.text(4)), createdBy: row.text(5),
                          agentId: row.text(6), agent: row.text(7), reportCount: row.int(8))
             }
         let visible = Array(tasks.prefix(selection.taskLimit))
         var memberTasks: [String: [MemberTask]] = [:]
+        var memberThoughts: [String: [WorkerThought]] = [:]
+        var hasLiveColumns = false
+
         if named {
             let assignedRows = try query("""
                 SELECT member_id, id, title, status FROM pipe_tasks
@@ -303,21 +322,62 @@ final class BoardReader {
             for (memberId, task) in assignedRows {
                 memberTasks[memberId, default: []].append(task)
             }
+
+            let memberColumns = Set(try query("PRAGMA table_info(pipe_members)", map: { $0.string(1) }))
+            hasLiveColumns = memberColumns.contains("live_state")
+                && memberColumns.contains("active_tool")
+                && memberColumns.contains("last_activity_at")
+
+            let hasThoughts = try !query(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_thoughts'",
+                map: { $0.int(0) }
+            ).isEmpty
+            if hasThoughts {
+                let thoughtRows = try query("""
+                    SELECT w.member_id, w.id, w.task_id, w.kind, w.summary, w.created_at
+                    FROM worker_thoughts w
+                    JOIN pipe_members m ON m.id=w.member_id
+                    WHERE m.pipe_id=? AND m.detached_at IS NULL
+                    ORDER BY w.id DESC
+                    LIMIT 120
+                    """, [.text(id)]) { row in
+                        (
+                            row.string(0),
+                            WorkerThought(id: row.int(1), taskId: row.optionalInt(2), kind: row.string(3),
+                                          summary: row.string(4), createdAt: parseDate(row.text(5)))
+                        )
+                    }
+                for (memberId, thought) in thoughtRows {
+                    if (memberThoughts[memberId]?.count ?? 0) < 25 {
+                        memberThoughts[memberId, default: []].append(thought)
+                    }
+                }
+            }
         }
+
+        let liveSelect = hasLiveColumns
+            ? "m.live_state, m.active_tool, m.last_activity_at"
+            : "NULL, NULL, NULL"
+
         let members: [PipeMember] = named ? try query("""
             SELECT m.id, \(label), m.vendor, m.session_name, m.session_id, m.waiting_until,
                    (SELECT t.id FROM pipe_tasks t WHERE t.member_id=m.id AND t.status='running' LIMIT 1),
-                   (SELECT t.title FROM pipe_tasks t WHERE t.member_id=m.id AND t.status='running' LIMIT 1)
+                   (SELECT t.title FROM pipe_tasks t WHERE t.member_id=m.id AND t.status='running' LIMIT 1),
+                   \(liveSelect)
             FROM pipe_members m WHERE m.pipe_id=? AND m.detached_at IS NULL ORDER BY m.attached_at, m.id
             """, [.text(id)]) { row in
                 let memberId = row.string(0)
-                let waiting = row.text(5).flatMap(timestamps.date(from:)).map { $0 > now } ?? false
+                let waiting = parseDate(row.text(5)).map { $0 > now } ?? false
                 let taskId = row.optionalInt(6)
                 return PipeMember(id: memberId, label: row.string(1), vendor: row.string(2),
                                   sessionName: row.string(3), sessionId: row.string(4),
                                   busy: taskId != nil, waiting: waiting,
                                   currentTaskId: taskId, currentTaskTitle: row.text(7),
-                                  tasks: memberTasks[memberId] ?? [])
+                                  tasks: memberTasks[memberId] ?? [],
+                                  liveState: WorkerLiveState(raw: row.text(8)),
+                                  activeTool: row.text(9),
+                                  lastActivityAt: parseDate(row.text(10)),
+                                  thoughts: memberThoughts[memberId] ?? [])
             } : []
         let pipeOrchestrators = try selection.project.map {
             try orchestrators(in: $0, pipeId: id, columns: columns)
@@ -387,7 +447,7 @@ final class BoardReader {
             SELECT id, task_id, body, kind, attempt, at FROM pipe_reports WHERE task_id=?
             ORDER BY id DESC LIMIT ?
             """, [.integer(id), .integer(reportLimit + 1)]) { row in
-                guard let at = timestamps.date(from: row.string(5)) else {
+                guard let at = parseDate(row.string(5)) else {
                     throw BoardError(message: "A report has an invalid timestamp.")
                 }
                 return PipeReport(id: row.int(0), taskId: row.int(1), body: row.string(2),

@@ -10,7 +10,16 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import distribution
+from . import distribution, worker_telemetry
+from .domain import (
+    REPORT_KINDS,
+    STATUS_NAMES,
+    SessionIdentity,
+    clean_line,
+    validate_body,
+    validate_page,
+    validate_wait,
+)
 from .store import clean, connect_database, transaction, utcstamp
 
 
@@ -21,11 +30,6 @@ DEFAULT_HOP = Path.home() / ".toolbelt/hop/bin/hop"
 def default_db():
     return distribution.active_home() / "tasks.db"
 APPLICATION_ID = 0x41495045  # AIPE
-REPORT_KINDS = ("progress", "blocked", "done")
-STATUS_NAMES = {
-    "draft": "draft", "to-do": "queued", "in-progress": "running",
-    "waiting-for-review": "waiting_review", "review": "review", "done": "done", "blocked": "blocked",
-}
 TASK_SCHEMA = """CREATE TABLE {table} (
     id INTEGER PRIMARY KEY, pipe_id TEXT NOT NULL REFERENCES pipes(id),
     title TEXT NOT NULL, body TEXT NOT NULL,
@@ -36,13 +40,16 @@ MEMBER_SCHEMA = (
     """CREATE TABLE IF NOT EXISTS pipe_members (
         id TEXT PRIMARY KEY NOT NULL, pipe_id TEXT NOT NULL REFERENCES pipes(id),
         vendor TEXT NOT NULL COLLATE NOCASE, session_name TEXT NOT NULL, session_id TEXT NOT NULL,
-        attached_at TEXT NOT NULL, detached_at TEXT, wait_id TEXT, waiting_until TEXT)""",
+        attached_at TEXT NOT NULL, detached_at TEXT, wait_id TEXT, waiting_until TEXT,
+        journal_path TEXT, live_state TEXT, active_tool TEXT, last_activity_at TEXT,
+        last_journal_offset INTEGER DEFAULT 0)""",
     """CREATE UNIQUE INDEX IF NOT EXISTS active_pipe_session
        ON pipe_members(pipe_id, vendor, session_id) WHERE detached_at IS NULL""",
     """CREATE TRIGGER IF NOT EXISTS named_pipe_requires_member
        BEFORE UPDATE OF attached_at ON pipes
        WHEN NEW.attached_at IS NOT NULL AND EXISTS (SELECT 1 FROM pipe_members WHERE pipe_id=NEW.id)
        BEGIN SELECT RAISE(ABORT, 'this pipe uses named agent sessions'); END""",
+    *worker_telemetry.TELEMETRY_SCHEMA,
 )
 TASK_OBJECTS = (
     "CREATE INDEX pipe_tasks_inbox ON pipe_tasks(pipe_id, status, queued_at, id)",
@@ -144,6 +151,8 @@ def delete_pipe(db, pipe):
             raise ValueError("resolve the pipe's in-progress tasks before deleting it")
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pipe_assignment_requests'").fetchone():
             db.execute("DELETE FROM pipe_assignment_requests WHERE pipe_id=?", (pipe,))
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_thoughts'").fetchone():
+            db.execute("DELETE FROM worker_thoughts WHERE member_id IN (SELECT id FROM pipe_members WHERE pipe_id=?)", (pipe,))
         db.execute("DELETE FROM pipe_reports WHERE task_id IN (SELECT id FROM pipe_tasks WHERE pipe_id=?)", (pipe,))
         db.execute("DELETE FROM pipe_tasks WHERE pipe_id=?", (pipe,))
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pipe_members'").fetchone():
@@ -195,7 +204,7 @@ def attach_worker(db, worker):
 
 
 def session_label(vendor, name, session_id):
-    return f"{vendor} ({name}) | {session_id}"
+    return SessionIdentity(vendor=vendor, session_name=name, session_id=session_id).label
 
 
 def attach_member(db, invitation, vendor, name, session_id):
@@ -257,9 +266,7 @@ def replace_worker(db, pipe):
 
 
 def body_text(value, *, allow_empty=False):
-    if "\x00" in value or (not allow_empty and not value.strip()):
-        raise ValueError("provide non-empty task or report text")
-    return value
+    return validate_body(value, allow_empty=allow_empty)
 
 
 def supports_members(db):
@@ -516,22 +523,24 @@ def _claim_assigned(db, worker, wait_id):
 
 
 def claim(db, worker, wait):
-    if not 0 <= wait <= 300:
-        raise ValueError("wait must be between 0 and 300 seconds")
+    validate_wait(wait)
     if not wait:
         return _claim(db, worker)[0]
     wait_id = key("wait")
     deadline = time.monotonic() + wait
     until = utcstamp(datetime.now(timezone.utc) + timedelta(seconds=wait))
+    waiting_registered = False
     try:
         task, pipe = _claim(db, worker, wait_id, until)
         if task:
             return task
+        waiting_registered = True
         while time.monotonic() < deadline:
             scope = get_worker(db, worker)
             if running_task(db, pipe, scope["member_id"]):
                 assigned = _claim_assigned(db, worker, wait_id)
                 if assigned:
+                    waiting_registered = False
                     return assigned
             ready = db.execute("SELECT 1 FROM pipe_tasks WHERE pipe_id=? AND status='queued' LIMIT 1", (pipe,))
             if ready.fetchone():
@@ -540,18 +549,26 @@ def claim(db, worker, wait):
                 except RunningTaskError:
                     assigned = _claim_assigned(db, worker, wait_id)
                     if assigned:
+                        waiting_registered = False
                         return assigned
                     raise
                 if task:
+                    waiting_registered = False
                     return task
             time.sleep(min(0.2, max(0, deadline - time.monotonic())))
         return None
     finally:
-        with transaction(db, write=True):
-            table, key_column = wait_target(worker)
-            if table == "pipes" or supports_members(db):
-                db.execute(f"UPDATE {table} SET wait_id=NULL, waiting_until=NULL WHERE {key_column}=? AND wait_id=?",
-                           (worker, wait_id))
+        if waiting_registered:
+            try:
+                with transaction(db, write=True):
+                    table, key_column = wait_target(worker)
+                    if table == "pipes" or supports_members(db):
+                        db.execute(
+                            f"UPDATE {table} SET wait_id=NULL, waiting_until=NULL WHERE {key_column}=? AND wait_id=?",
+                            (worker, wait_id),
+                        )
+            except sqlite3.Error:
+                pass
 
 
 def report(db, worker, task_id, attempt, kind, body, *, for_review=False):
@@ -597,10 +614,8 @@ def _reports(db, pipe, after=0, limit=-1):
 
 
 def reports(db, pipe, after, limit, wait=0):
-    if after < 0 or not 1 <= limit <= 100:
-        raise ValueError("use a non-negative report cursor and a limit of 1 to 100")
-    if not 0 <= wait <= 300:
-        raise ValueError("wait must be between 0 and 300 seconds")
+    validate_page(after, limit)
+    validate_wait(wait)
     deadline = time.monotonic() + wait
     while True:
         with transaction(db):

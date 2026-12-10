@@ -31,19 +31,15 @@ final class BoardUpdater: ObservableObject {
               let installer = bundle.url(forResource: "install", withExtension: "py") else {
             throw BoardError(message: "Open the installed AI Board.app to update it.")
         }
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = [installer.path, "--install-dir", bundle.bundleURL.deletingLastPathComponent().path,
-                             "--if-newer", version]
-        process.standardOutput = output
-        process.standardError = output
-        process.standardInput = FileHandle.nullDevice
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        let message = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard process.terminationStatus == 0 else {
+        let result = try SubprocessRunner.run(
+            executable: URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: [installer.path, "--install-dir", bundle.bundleURL.deletingLastPathComponent().path,
+                        "--if-newer", version],
+            mergeStderr: true,
+            timeoutSeconds: 120
+        )
+        let message = String(decoding: result.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard result.status == 0 else {
             throw BoardError(message: message.isEmpty ? "The update failed." : message)
         }
         return message

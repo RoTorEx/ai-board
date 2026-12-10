@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from aiboard import pipes, store
+from aiboard import pipes, store, worker_telemetry
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +36,9 @@ class BoardReaderTests(unittest.TestCase):
                     ("A-0123456789abcdef",
                      f'{{"project":"{PROJECT}","pipe":"{pipe}","role":"orchestrator","vendor":"Claude","session_name":"Lead","session_id":"lead-1","author":"Claude (Lead) | lead-1"}}'),
                 )
+            worker_telemetry.pulse(database, session_id="fixture", event="pre_tool", tool="Bash(pytest -q)")
+            worker_telemetry.pulse(database, session_id="fixture", event="post_tool", tool="Bash(pytest -q)", status="ok")
+            worker_telemetry.pulse(database, session_id="fixture", event="pre_tool", tool="Bash(make check)")
 
             schema = (
                 pipes.SCHEMA[0],
@@ -51,8 +54,8 @@ class BoardReaderTests(unittest.TestCase):
 
             executable = folder / "reader-checks"
             build = subprocess.run(
-                ["swiftc", "-j", "1", ROOT / "desktop/BoardClient.swift", ROOT / "desktop/BoardReader.swift",
-                 ROOT / "tests/BoardReaderChecks.swift", "-lsqlite3", "-o", executable],
+                ["swiftc", "-j", "1", ROOT / "desktop/BoardDomain.swift", ROOT / "desktop/BoardClient.swift",
+                 ROOT / "desktop/BoardReader.swift", ROOT / "tests/BoardReaderChecks.swift", "-lsqlite3", "-o", executable],
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(build.returncode, 0, build.stderr)

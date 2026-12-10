@@ -8,7 +8,8 @@ import subprocess
 from contextlib import closing
 from pathlib import Path
 
-from . import pipes
+from . import pipes, worker_telemetry
+from .domain import PULSE_EVENTS, TaskReceipt, is_session_handle, validate_page
 from .pipe_cli import add_detach_parser, add_draft_parsers, claim_with_signals, input_options, read_body
 from .store import clean, transaction, utcstamp
 
@@ -28,7 +29,20 @@ def add_parser(commands):
     bind.add_argument("--vendor", help="agent vendor or client, for example Codex")
     bind.add_argument("--session-name", help="name of the terminal session")
     bind.add_argument("--session-id", help="external session ID, defaults to the new AI Board binding ID")
+    bind.add_argument("--journal", help="optional client JSONL journal path for live telemetry")
     actions.add_parser("status", help="check for work without taking a task").add_argument("session")
+    pulse = actions.add_parser("pulse", help="record a lightweight live hook pulse for a bound worker")
+    pulse.add_argument("--session-id", required=True, help="external client session ID")
+    pulse.add_argument("--event", required=True, choices=PULSE_EVENTS)
+    pulse.add_argument("--tool", help="active tool name and short argument summary")
+    pulse.add_argument("--status", choices=("ok", "error"), help="tool completion status for post_tool")
+    pulse.add_argument("--journal", help="optional path to client JSONL journal")
+    pulse.add_argument("--call-id", help="optional tool call identifier for deduplication")
+    peek = actions.add_parser("peek", help="inspect live worker status and incremental thoughts")
+    peek.add_argument("target", nargs="+", metavar="[SESSION] TARGET",
+                      help="member ID, session ID, or task ID (optionally preceded by an orchestrator SESSION)")
+    peek.add_argument("--after", type=int, default=0, metavar="CURSOR")
+    peek.add_argument("--limit", type=int, default=10)
     take = actions.add_parser("take", help="claim one task and return its receipt")
     take.add_argument("session")
     take.add_argument("--wait", type=float, default=0, metavar="SECONDS")
@@ -70,8 +84,7 @@ def add_parser(commands):
 
 
 def check_page(after, limit):
-    if after < 0 or not 1 <= limit <= 100:
-        raise ValueError("use a non-negative cursor and a limit of 1 to 100")
+    validate_page(after, limit)
 
 
 def catalog(db=None):
@@ -174,9 +187,22 @@ def bind(db, database, args):
         db.execute("CREATE TABLE IF NOT EXISTS agent_bindings (session TEXT PRIMARY KEY NOT NULL, scope TEXT NOT NULL)")
         db.execute("INSERT INTO agent_bindings VALUES (?,?)", (handle, json.dumps(dict(
             database=file_identity(database), **scope))))
+    journal_path = None
+    if is_worker and identity:
+        journal_path = worker_telemetry.attach_journal_path(
+            db,
+            scope["worker"],
+            identity[2],
+            identity[0],
+            explicit_journal=getattr(args, "journal", None),
+        )
     result = dict(session=handle, project=project["id"])
     if is_worker:
         result.update(pipe=pipe["name"], pipe_id=pipe["id"], checkout=scope["checkout"])
+        if identity:
+            result["member_id"] = scope["worker"]
+        if journal_path:
+            result["journal_path"] = journal_path
     elif target_pipe is not None:
         result.update(pipe=target_pipe["name"], pipe_id=target_pipe["id"])
     if identity:
@@ -185,7 +211,7 @@ def bind(db, database, args):
 
 
 def read_binding(db, database, handle):
-    if not re.fullmatch(r"A-[a-f0-9]{16}", handle):
+    if not is_session_handle(handle):
         raise ValueError("invalid agent session handle")
     row = None
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='agent_bindings' AND type='table'").fetchone():
@@ -213,12 +239,12 @@ def resolve_pipe(db, scope, selector):
     return row["id"]
 
 
-def worker_arguments(scope):
+def worker_arguments(scope, *, current_dir=None):
     worker = scope.get("worker")
     if worker is None:
         raise ValueError("this command requires a worker binding")
     checkout = Path(scope["checkout"])
-    current = Path.cwd().resolve()
+    current = (Path(current_dir).expanduser().resolve() if current_dir is not None else Path.cwd().resolve())
     if (not checkout.is_dir() or not current.is_relative_to(checkout)
             or file_identity(checkout) != scope["checkout_id"]):
         raise ValueError(f"run this worker command from the bound checkout at {checkout}")
@@ -239,16 +265,38 @@ def status(db, scope):
     if "worker" not in scope:
         bound_pipe = scope.get("pipe")
         filtered = [row for row in rows if bound_pipe is None or row["id"] == bound_pipe]
-        return [dict(id=row["id"], name=row["name"], drafts=row["drafts"], queued=row["queued"], running=row["running"],
-                     waiting_review=row["waiting_review"], review=row["review"], blocked=row["blocked"],
-                     done=row["done"], waiting=row["waiting"], attached=bool(row["attached_at"])) for row in filtered]
+        return [
+            dict(
+                id=row["id"],
+                name=row["name"],
+                drafts=row["drafts"],
+                queued=row["queued"],
+                running=row["running"],
+                waiting_review=row["waiting_review"],
+                review=row["review"],
+                blocked=row["blocked"],
+                done=row["done"],
+                waiting=row["waiting"],
+                attached=bool(row["attached_at"]),
+                workers=worker_telemetry.pipe_worker_summaries(db, row["id"]),
+            )
+            for row in filtered
+        ]
     row = next(row for row in rows if row["id"] == scope["pipe"])
     worker = pipes.get_worker(db, scope["worker"])
     busy = pipes.current(db, scope["worker"]) is not None
     state = "busy" if busy else "ready" if row["queued"] else "idle"
-    return dict(state=state, queued=row["queued"], blocked=row["blocked"],
-                waiting_review=row["waiting_review"],
-                waiting=bool(worker["waiting_until"] and worker["waiting_until"] > utcstamp()))
+    live = worker_telemetry.member_live_fields(db, worker["member_id"])
+    return dict(
+        state=state,
+        queued=row["queued"],
+        blocked=row["blocked"],
+        waiting_review=row["waiting_review"],
+        waiting=bool(worker["waiting_until"] and worker["waiting_until"] > utcstamp()),
+        live_state=live["live_state"],
+        active_tool=live["active_tool"],
+        last_activity_at=live["last_activity_at"],
+    )
 
 
 def task_page(db, pipe, args, *, include_drafts):
@@ -280,10 +328,8 @@ def task_detail(db, scope, task):
 
 
 def receipt_parts(value):
-    match = re.fullmatch(r"([1-9][0-9]*)\.([1-9][0-9]*)", value)
-    if not match:
-        raise ValueError("use a TASK.ATTEMPT receipt")
-    return int(match[1]), int(match[2])
+    parsed = TaskReceipt.parse(value)
+    return parsed.task_id, parsed.attempt
 
 
 def perform(db, database, args, scope):
@@ -293,6 +339,9 @@ def perform(db, database, args, scope):
         return dict(projects=projects, hop_error=error)
     if action == "bind":
         return bind(db, database, args)
+    if action == "peek":
+        target = args.target[-1]
+        return worker_telemetry.peek(db, target, after=args.after, limit=args.limit, scope=scope)
     if "worker" in scope:
         pipe = pipes.get_worker(db, scope["worker"])
         if (pipe["id"], pipe["project"]) != (scope["pipe"], scope["project"]):
@@ -317,7 +366,9 @@ def perform(db, database, args, scope):
         if action == "tasks":
             return task_page(db, pipe, args, include_drafts="worker" not in scope)
     if action == "reports":
-        return pipes.reports(db, pipe, args.after, args.limit, args.wait)
+        result = pipes.reports(db, pipe, args.after, args.limit, args.wait)
+        result["workers"] = worker_telemetry.pipe_worker_summaries(db, pipe)
+        return result
     if "worker" in scope:
         raise ValueError(f"{action} requires a project orchestrator binding")
     if action == "retry":
@@ -342,12 +393,28 @@ def perform(db, database, args, scope):
 
 def run(args):
     database = Path(args.db).expanduser().absolute()
+    if args.agent_action == "pulse":
+        result = worker_telemetry.pulse(
+            database,
+            session_id=args.session_id,
+            event=args.event,
+            tool=args.tool,
+            status=args.status,
+            journal=args.journal,
+            call_id=args.call_id,
+        )
+        return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     if args.agent_action == "projects" and not database.is_file():
         projects, error = catalog(None)
         return json.dumps(dict(projects=projects, hop_error=error), ensure_ascii=False, separators=(",", ":"))
     if not database.is_file():
         raise ValueError("open the intended board or create a pipe there first")
     handle = getattr(args, "session", None)
+    if args.agent_action == "peek":
+        if len(args.target) == 2:
+            handle = args.target[0]
+        elif len(args.target) != 1:
+            raise ValueError("use: agent peek [SESSION] TARGET")
     with closing(pipes.connect(database, initialize=False)) as db:
         scope = read_binding(db, database, handle) if handle is not None else None
         result = perform(db, database, args, scope)
