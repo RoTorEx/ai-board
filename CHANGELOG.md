@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-10
+
 - Start the desktop app on a two-level `Projects ↔ Pipes` navigation menu with a clean home overview (global stats and `Needs Attention`) and `⌘[` back navigation.
 - Replace long inline connection prompts in the desktop UI with one-click `Copy Pipe ID` (`P-...`) and `Copy Project ID` buttons.
 - Support `ai-board agent bind --pipe P-... --role worker|orchestrator`, enforce pipe isolation for pipe-scoped orchestrators, and add `pipe detach-orchestrator`.
