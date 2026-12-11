@@ -174,7 +174,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
                 let base = try pipeStore.agentStatus(db, scope: scope)
                 if pipeSel != nil || (includeTasks && !scope.isWorker && scope.pipe != nil) {
                     let pipeID = try pipeStore.resolvePipe(db, scope: scope, selector: pipeSel)
-                    let page = try pipeStore.taskPage(db, pipeID: pipeID, after: after, limit: limit, includeDrafts: !scope.isWorker)
+                    let page = try pipeStore.taskPage(db, project: scope.project, pipeID: pipeID, after: after, limit: limit, includeDrafts: !scope.isWorker)
                     var out: [String: Any] = [
                         "status": base,
                         "pipe_id": pipeID,
@@ -184,14 +184,26 @@ public final class AIBoardMCPServer: @unchecked Sendable {
                     out["cursor"] = page["cursor"]
                     return out
                 }
+                if includeTasks && !scope.isWorker {
+                    let page = try pipeStore.taskPage(db, project: scope.project, pipeID: nil, after: after, limit: limit, includeDrafts: true)
+                    var out: [String: Any] = ["status": base, "project": scope.project]
+                    out["tasks"] = page["tasks"]
+                    out["cursor"] = page["cursor"]
+                    return out
+                }
                 return ["status": base]
             }
             let view = try pipeStore.overviewJSON(project: project, selectedPipe: pipeSel)
             var out: [String: Any] = ["pipes": view["pipes"] ?? []]
             if let pipeSel, includeTasks {
-                let page = try pipeStore.taskPage(db, pipeID: pipeSel, after: after, limit: limit, includeDrafts: true)
+                let page = try pipeStore.taskPage(db, project: project, pipeID: pipeSel, after: after, limit: limit, includeDrafts: true)
                 out["pipe_id"] = pipeSel
                 out["workers"] = try telemetry.pipeWorkerSummaries(db: db, pipeID: pipeSel).map { $0.toJSONObject() }
+                out["tasks"] = page["tasks"]
+                out["cursor"] = page["cursor"]
+            } else if let project, includeTasks {
+                let page = try pipeStore.taskPage(db, project: project, pipeID: nil, after: after, limit: limit, includeDrafts: true)
+                out["project"] = project
                 out["tasks"] = page["tasks"]
                 out["cursor"] = page["cursor"]
             }
@@ -251,7 +263,9 @@ public final class AIBoardMCPServer: @unchecked Sendable {
 
         case "assign":
             let session = try optString(arguments, "session")
-            let pipeSel = try reqString(arguments, "pipe")
+            let rawPipe = try optString(arguments, "pipe")
+            let pipeSel = (rawPipe?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? nil : rawPipe
+            let projectArg = try optString(arguments, "project")
             let title = try reqString(arguments, "title")
             let draft = try optBool(arguments, "draft", default: false)
             let body = (arguments["body"] as? String) ?? ""
@@ -259,17 +273,69 @@ public final class AIBoardMCPServer: @unchecked Sendable {
                 throw BoardError(message: "parameter 'body' must be a string")
             }
             let requestKey = try optString(arguments, "request")
+            let scope: AgentBindingScope?
+            let resolvedPipeID: String?
+            if let session {
+                let db = try pipeStore.connect(initialize: false)
+                let bound = try pipeStore.readBinding(db, handle: session)
+                if bound.isWorker { throw BoardError(message: "assign requires an orchestrator binding") }
+                scope = bound
+                if let pipeSel {
+                    resolvedPipeID = try pipeStore.resolvePipe(db, scope: bound, selector: pipeSel)
+                } else if let boundPipe = bound.pipe {
+                    resolvedPipeID = boundPipe
+                } else {
+                    resolvedPipeID = nil
+                }
+            } else {
+                scope = nil
+                resolvedPipeID = pipeSel
+            }
+            let targetProject = scope?.project ?? projectArg
+            if resolvedPipeID == nil && targetProject == nil {
+                throw BoardError(message: "provide 'pipe', 'project', or an orchestrator 'session'")
+            }
+            let author = scope?.author ?? session.map { SessionIdentity(vendor: "Unknown vendor", sessionName: "Unnamed session", sessionID: $0).label } ?? "MCP"
+            return try pipeStore.createTask(
+                project: targetProject, pipeID: resolvedPipeID,
+                title: title, body: body, request: requestKey, draft: draft, author: author
+            )
+
+        case "move":
+            let taskID = try optInt(arguments, "task", default: 0)
+            guard taskID >= 1 else { throw BoardError(message: "parameter 'task' must be a positive integer") }
+            let session = try optString(arguments, "session")
+            let projectArg = try optString(arguments, "project")
+            let rawPipe = try optString(arguments, "pipe")
+            let pipeSel = (rawPipe?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? nil : rawPipe
             let db = try pipeStore.connect(initialize: false)
             let scope = try session.map { try pipeStore.readBinding(db, handle: $0) }
-            if scope?.isWorker == true {
-                throw BoardError(message: "assign requires an orchestrator binding")
+            if let scope {
+                if scope.isWorker || scope.pipe != nil {
+                    throw BoardError(message: "move requires a project-scoped orchestrator binding")
+                }
             }
-            let pipeID = try scope.map { try pipeStore.resolvePipe(db, scope: $0, selector: pipeSel) } ?? pipeSel
-            let author = scope?.author ?? session.map { SessionIdentity(vendor: "Unknown vendor", sessionName: "Unnamed session", sessionID: $0).label } ?? "MCP"
-            return try pipeStore.enqueue(pipeID: pipeID, title: title, body: body, request: requestKey, draft: draft, author: author)
+            let targetPipeID: String?
+            if let pipeSel {
+                if let scope {
+                    targetPipeID = try pipeStore.resolvePipe(db, scope: scope, selector: pipeSel)
+                } else if let projectArg {
+                    targetPipeID = try db.scalarText(
+                        "SELECT id FROM pipes WHERE project=? AND (id=? OR name=?) ORDER BY id=? DESC LIMIT 1",
+                        [.text(projectArg), .text(pipeSel), .text(pipeSel), .text(pipeSel)]
+                    ) ?? pipeSel
+                } else {
+                    targetPipeID = pipeSel
+                }
+            } else {
+                targetPipeID = nil
+            }
+            return try pipeStore.moveTask(taskID: taskID, toPipeID: targetPipeID, expectedProject: scope?.project ?? projectArg)
 
         case "edit", "set_readiness", "request_changes", "set_status", "delete":
-            let pipeSel = try reqString(arguments, "pipe")
+            let rawPipe = try optString(arguments, "pipe")
+            let pipeSel = (rawPipe?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? nil : rawPipe
+            let projectArg = try optString(arguments, "project")
             let taskID = try optInt(arguments, "task", default: 0)
             guard taskID >= 1 else { throw BoardError(message: "parameter 'task' must be a positive integer") }
             let session = try optString(arguments, "session")
@@ -278,29 +344,39 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             if scope?.isWorker == true {
                 throw BoardError(message: "\(action) requires an orchestrator binding")
             }
-            let pipeID = try scope.map { try pipeStore.resolvePipe(db, scope: $0, selector: pipeSel) } ?? pipeSel
+            let pipeID: String?
+            if let scope {
+                if let pipeSel {
+                    pipeID = try pipeStore.resolvePipe(db, scope: scope, selector: pipeSel)
+                } else {
+                    pipeID = scope.pipe
+                }
+            } else {
+                pipeID = pipeSel
+            }
+            let targetProject = scope?.project ?? projectArg
             switch action {
             case "edit":
                 let title = try reqString(arguments, "title")
                 let body = (arguments["body"] as? String) ?? ""
-                return try pipeStore.editTask(pipeID: pipeID, taskID: taskID, title: title, body: body)
+                return try pipeStore.editTask(pipeID: pipeID, taskID: taskID, title: title, body: body, project: targetProject)
             case "set_readiness":
                 guard arguments["ready"] != nil && !(arguments["ready"] is NSNull) else {
                     throw BoardError(message: "parameter 'ready' (boolean) is required for set_readiness")
                 }
                 let ready = try optBool(arguments, "ready", default: false)
-                return try pipeStore.setReadiness(pipeID: pipeID, taskID: taskID, ready: ready)
+                return try pipeStore.setReadiness(pipeID: pipeID, taskID: taskID, ready: ready, project: targetProject)
             case "request_changes":
                 let feedback = try reqString(arguments, "body")
-                return try pipeStore.requestChanges(pipeID: pipeID, taskID: taskID, feedback: feedback, memberID: try optString(arguments, "agent"))
+                return try pipeStore.requestChanges(pipeID: pipeID, taskID: taskID, feedback: feedback, memberID: try optString(arguments, "agent"), project: targetProject)
             case "set_status":
                 let rawStatus = try reqString(arguments, "status")
                 guard let status = TaskStatus(rawValue: rawStatus) else {
                     throw BoardError(message: "invalid status '\(rawStatus)'")
                 }
-                return try pipeStore.setStatus(pipeID: pipeID, taskID: taskID, status: status.databaseValue, memberID: try optString(arguments, "agent"))
+                return try pipeStore.setStatus(pipeID: pipeID, taskID: taskID, status: status.databaseValue, memberID: try optString(arguments, "agent"), project: targetProject)
             case "delete":
-                return try pipeStore.deleteTask(pipeID: pipeID, taskID: taskID)
+                return try pipeStore.deleteTask(pipeID: pipeID, taskID: taskID, project: targetProject)
             default:
                 throw BoardError(message: "unsupported action '\(action)'")
             }
@@ -540,10 +616,10 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             ),
             tool(
                 name: "board_tasks",
-                description: "Pipe tasks & reports.",
+                description: "Project/stream tasks & reports.",
                 properties: [
-                    "action": ["type": "string", "enum": ["assign", "edit", "set_readiness", "request_changes", "set_status", "delete", "report", "reports"]],
-                    "session": s, "pipe": s, "task": i,
+                    "action": ["type": "string", "enum": ["assign", "move", "edit", "set_readiness", "request_changes", "set_status", "delete", "report", "reports"]],
+                    "session": s, "project": s, "pipe": s, "task": i,
                     "title": s, "body": s, "request": s, "agent": s, "receipt": s, "checkout": s,
                     "draft": b, "ready": b, "for_review": b,
                     "status": ["type": "string", "enum": TaskStatus.allCases.map(\.rawValue)],

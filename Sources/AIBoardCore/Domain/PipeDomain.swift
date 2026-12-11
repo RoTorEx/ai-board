@@ -255,30 +255,38 @@ public struct ProjectActivity: Equatable, Sendable {
     public let running: Int
     public let queued: Int
     public let drafts: Int
+    public let unassigned: Int
+    public let done: Int
 
-    public init(pipes: Int, waitingReview: Int, blocked: Int, running: Int, queued: Int, drafts: Int) {
+    public init(
+        pipes: Int, waitingReview: Int, blocked: Int, running: Int, queued: Int, drafts: Int,
+        unassigned: Int = 0, done: Int = 0
+    ) {
         self.pipes = pipes
         self.waitingReview = waitingReview
         self.blocked = blocked
         self.running = running
         self.queued = queued
         self.drafts = drafts
+        self.unassigned = unassigned
+        self.done = done
     }
 
     public var attentionCount: Int { waitingReview + blocked }
     public var activeCount: Int { running + queued }
-    public var hasActivity: Bool { pipes > 0 }
+    public var totalTasks: Int { waitingReview + blocked + running + queued + drafts + done }
+    public var hasActivity: Bool { pipes > 0 || totalTasks > 0 || unassigned > 0 }
 }
 
 public struct AttentionItem: Identifiable, Equatable, Sendable {
     public let id: Int
     public let project: String
-    public let pipeId: String
+    public let pipeId: String?
     public let pipeName: String
     public let title: String
     public let status: String
 
-    public init(id: Int, project: String, pipeId: String, pipeName: String, title: String, status: String) {
+    public init(id: Int, project: String, pipeId: String?, pipeName: String, title: String, status: String) {
         self.id = id
         self.project = project
         self.pipeId = pipeId
@@ -381,10 +389,14 @@ public struct PipeTask: Identifiable, Equatable, Sendable {
     public let agentId: String?
     public let agent: String?
     public let reportCount: Int
+    public let pipeId: String?
+    public let pipeName: String?
+    public let project: String?
 
     public init(
         id: Int, title: String, status: String, attempt: Int, createdAt: Date?,
-        createdBy: String?, agentId: String?, agent: String?, reportCount: Int
+        createdBy: String?, agentId: String?, agent: String?, reportCount: Int,
+        pipeId: String? = nil, pipeName: String? = nil, project: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -395,6 +407,9 @@ public struct PipeTask: Identifiable, Equatable, Sendable {
         self.agentId = agentId
         self.agent = agent
         self.reportCount = reportCount
+        self.pipeId = pipeId
+        self.pipeName = pipeName
+        self.project = project
     }
 
     public var statusLabel: String {
@@ -558,6 +573,7 @@ public struct PipeReport: Identifiable, Equatable, Sendable {
 
 public enum TaskFilter: String, Hashable, CaseIterable, Sendable {
     case all
+    case unassigned
     case needsReview
     case ready
     case inProgress
@@ -567,6 +583,7 @@ public enum TaskFilter: String, Hashable, CaseIterable, Sendable {
     public var sqlClause: String? {
         switch self {
         case .all: return nil
+        case .unassigned: return "t.pipe_id IS NULL"
         case .needsReview: return "t.status IN ('waiting_review','review')"
         case .ready: return "t.status='queued'"
         case .inProgress: return "t.status IN ('running','blocked')"
@@ -578,6 +595,7 @@ public enum TaskFilter: String, Hashable, CaseIterable, Sendable {
     public var emptyLabel: String {
         switch self {
         case .all: return "No tasks yet"
+        case .unassigned: return "No unassigned tasks in Project Inbox"
         case .needsReview: return "Nothing waiting for review"
         case .ready: return "No tasks in To Do"
         case .inProgress: return "No active or blocked tasks"
@@ -651,25 +669,63 @@ public struct PipeDetail: Equatable, Sendable {
     }
 }
 
+public struct ProjectTaskDetail: Equatable, Sendable {
+    public let project: String
+    public let filter: TaskFilter
+    public let search: String
+    public let tasks: [PipeTask]
+    public let hasMoreTasks: Bool
+    public let unassignedCount: Int
+    public let reviewCount: Int
+    public let queuedCount: Int
+    public let activeCount: Int
+    public let draftsCount: Int
+    public let doneCount: Int
+    public let totalCount: Int
+    public let expanded: TaskContent?
+
+    public init(
+        project: String, filter: TaskFilter, search: String, tasks: [PipeTask], hasMoreTasks: Bool,
+        unassignedCount: Int, reviewCount: Int, queuedCount: Int, activeCount: Int,
+        draftsCount: Int, doneCount: Int, totalCount: Int, expanded: TaskContent?
+    ) {
+        self.project = project
+        self.filter = filter
+        self.search = search
+        self.tasks = tasks
+        self.hasMoreTasks = hasMoreTasks
+        self.unassignedCount = unassignedCount
+        self.reviewCount = reviewCount
+        self.queuedCount = queuedCount
+        self.activeCount = activeCount
+        self.draftsCount = draftsCount
+        self.doneCount = doneCount
+        self.totalCount = totalCount
+        self.expanded = expanded
+    }
+}
+
 public struct ProjectSnapshot: Equatable, Sendable {
     public let pipes: [ProjectPipe]
     public let detail: PipeDetail?
+    public let projectTasks: ProjectTaskDetail?
     public let projectOrchestrators: [PipeOrchestrator]
     public let activity: [String: ProjectActivity]
     public let attention: [AttentionItem]
 
     public init(
-        pipes: [ProjectPipe], detail: PipeDetail?, projectOrchestrators: [PipeOrchestrator],
-        activity: [String: ProjectActivity], attention: [AttentionItem]
+        pipes: [ProjectPipe], detail: PipeDetail?, projectTasks: ProjectTaskDetail? = nil,
+        projectOrchestrators: [PipeOrchestrator], activity: [String: ProjectActivity], attention: [AttentionItem]
     ) {
         self.pipes = pipes
         self.detail = detail
+        self.projectTasks = projectTasks
         self.projectOrchestrators = projectOrchestrators
         self.activity = activity
         self.attention = attention
     }
 
-    public static let empty = ProjectSnapshot(pipes: [], detail: nil, projectOrchestrators: [], activity: [:], attention: [])
+    public static let empty = ProjectSnapshot(pipes: [], detail: nil, projectTasks: nil, projectOrchestrators: [], activity: [:], attention: [])
 }
 
 public struct ClaimedTaskRecord: Equatable, Sendable {

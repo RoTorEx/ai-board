@@ -68,7 +68,7 @@ Any MCP-compatible agent client can invoke AI Board directly through typed tools
 The server exposes **4 compact action-dispatched tools** (`<= 4,000` bytes / `<= 1,000` tokens total schema footprint):
 
 - `board_session` (`action`: `bind | status | take | resume`)
-- `board_tasks` (`action`: `assign | edit | set_readiness | request_changes | set_status | delete | report | reports`)
+- `board_tasks` (`action`: `assign | move | edit | set_readiness | request_changes | set_status | delete | report | reports`)
 - `board_worker` (`action`: `status | thoughts`)
 - `board_tactical` (`action`: `overview | add | set | done | archive`)
 

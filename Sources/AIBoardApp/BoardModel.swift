@@ -173,14 +173,14 @@ actor BoardService {
         return snap
     }
 
-    func taskBody(_ id: Int, in pipeID: String) throws -> String {
+    func taskBody(_ id: Int, in pipeID: String? = nil) throws -> String {
         guard let conn = try openReader() else {
             throw BoardError(message: "The board database has not been initialized yet.")
         }
         return try makeStore().taskBody(conn, id: id, in: pipeID)
     }
 
-    func latestReport(_ id: Int, in pipeID: String) throws -> String {
+    func latestReport(_ id: Int, in pipeID: String? = nil) throws -> String {
         guard let conn = try openReader() else {
             throw BoardError(message: "The board database has not been initialized yet.")
         }
@@ -208,27 +208,32 @@ actor BoardService {
         lastVersion = nil
     }
 
-    func addTask(title: String, body: String, ready: Bool, to pipeID: String) throws {
-        _ = try makeStore().enqueue(pipeID: pipeID, title: title, body: body, draft: !ready, author: "User")
+    func addTask(title: String, body: String, ready: Bool, projectID: String, pipeID: String?) throws {
+        _ = try makeStore().createTask(project: projectID, pipeID: pipeID, title: title, body: body, draft: !ready, author: "User")
         lastVersion = nil
     }
 
-    func editTask(_ taskID: Int, title: String, body: String, in pipeID: String) throws {
+    func moveTask(_ taskID: Int, to pipeID: String?, projectID: String) throws {
+        _ = try makeStore().moveTask(taskID: taskID, toPipeID: pipeID, expectedProject: projectID)
+        lastVersion = nil
+    }
+
+    func editTask(_ taskID: Int, title: String, body: String, in pipeID: String?) throws {
         _ = try makeStore().editTask(pipeID: pipeID, taskID: taskID, title: title, body: body)
         lastVersion = nil
     }
 
-    func requestChanges(_ taskID: Int, feedback: String, in pipeID: String, agent: String?) throws {
+    func requestChanges(_ taskID: Int, feedback: String, in pipeID: String?, agent: String?) throws {
         _ = try makeStore().requestChanges(pipeID: pipeID, taskID: taskID, feedback: feedback, memberID: agent)
         lastVersion = nil
     }
 
-    func deleteTask(_ taskID: Int, in pipeID: String) throws {
+    func deleteTask(_ taskID: Int, in pipeID: String?) throws {
         _ = try makeStore().deleteTask(pipeID: pipeID, taskID: taskID)
         lastVersion = nil
     }
 
-    func setStatus(_ status: TaskStatus, for taskID: Int, in pipeID: String, agent: String?) throws {
+    func setStatus(_ status: TaskStatus, for taskID: Int, in pipeID: String?, agent: String?) throws {
         _ = try makeStore().setStatus(pipeID: pipeID, taskID: taskID, status: status.databaseValue, memberID: agent)
         lastVersion = nil
     }
@@ -341,6 +346,7 @@ final class BoardModel: ObservableObject {
 
     var pipe: ProjectPipe? { snapshot?.pipes.first { $0.id == pipeId } }
     var detail: PipeDetail? { snapshot?.detail.flatMap { $0.id == pipeId ? $0 : nil } }
+    var projectTasks: ProjectTaskDetail? { snapshot?.projectTasks }
     var selection: BoardSelection {
         BoardSelection(project: project?.id, pipe: pipeId, filter: taskFilter, search: searchQuery,
                        taskLimit: taskLimit, expandedTask: expandedTask, reportLimit: reportLimit)
@@ -348,12 +354,14 @@ final class BoardModel: ObservableObject {
 
     var projectsWithPipes: [Project] {
         let activity = snapshot?.activity ?? [:]
-        return projects.filter { (activity[$0.id]?.pipes ?? 0) > 0 }.sorted { lhs, rhs in
+        return projects.filter { activity[$0.id]?.hasActivity == true }.sorted { lhs, rhs in
             let la = activity[lhs.id], ra = activity[rhs.id]
             let lAtt = la?.attentionCount ?? 0, rAtt = ra?.attentionCount ?? 0
             if lAtt != rAtt { return lAtt > rAtt }
             let lAct = la?.activeCount ?? 0, rAct = ra?.activeCount ?? 0
             if lAct != rAct { return lAct > rAct }
+            let lUn = la?.unassigned ?? 0, rUn = ra?.unassigned ?? 0
+            if lUn != rUn { return lUn > rUn }
             if lhs.scope != rhs.scope { return lhs.scope < rhs.scope }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
@@ -432,13 +440,19 @@ final class BoardModel: ObservableObject {
 
     func select(_ project: Project, preferredPipe: String? = nil) {
         if self.project?.id == project.id {
-            if let preferredPipe, pipeId != preferredPipe { pipeId = preferredPipe }
+            if pipeId != preferredPipe { pipeId = preferredPipe }
             return
         }
         snapshot = nil
         refreshError = nil
+        expandedTask = nil
         self.project = project
-        pipeId = preferredPipe ?? BoardPreferences.lastPipe(for: project.id)
+        pipeId = preferredPipe
+    }
+
+    func selectProjectInbox() {
+        pipeId = nil
+        expandedTask = nil
     }
 
     func jumpTo(_ item: AttentionItem) {
@@ -465,8 +479,8 @@ final class BoardModel: ObservableObject {
             guard !Task.isCancelled, self.selection == selection else { return }
             if snapshot != result { snapshot = result }
             BoardNotifier.shared.observe(result.attention)
-            if selection.project != nil, pipe == nil, pipeId != result.pipes.first?.id {
-                pipeId = result.pipes.first?.id
+            if let selectedPipe = selection.pipe, !result.pipes.contains(where: { $0.id == selectedPipe }) {
+                pipeId = nil
             }
             if refreshError != nil { refreshError = nil }
         } catch {
@@ -505,29 +519,37 @@ final class BoardModel: ObservableObject {
         await refresh()
     }
 
-    func addTask(_ title: String, body: String, ready: Bool, to pipe: ProjectPipe) async throws {
-        try await service.addTask(title: title, body: body, ready: ready, to: pipe.id)
+    func addTask(_ title: String, body: String, ready: Bool, in project: Project, pipeID: String?) async throws {
+        try await service.addTask(title: title, body: body, ready: ready, projectID: project.id, pipeID: pipeID)
         await refresh()
     }
 
-    func editTask(_ task: PipeTask, title: String, body: String, in pipe: ProjectPipe) async throws {
-        try await service.editTask(task.id, title: title, body: body, in: pipe.id)
+    func moveTask(_ task: PipeTask, to pipeID: String?, in project: Project) async throws {
+        try await service.moveTask(task.id, to: pipeID, projectID: project.id)
+        if expandedTask == task.id && self.pipeId != nil && self.pipeId != pipeID {
+            expandedTask = nil
+        }
         await refresh()
     }
 
-    func requestChanges(_ task: PipeTask, feedback: String, in pipe: ProjectPipe, agent: String?) async throws {
-        try await service.requestChanges(task.id, feedback: feedback, in: pipe.id, agent: agent)
+    func editTask(_ task: PipeTask, title: String, body: String, in pipeID: String?) async throws {
+        try await service.editTask(task.id, title: title, body: body, in: pipeID)
         await refresh()
     }
 
-    func deleteTask(_ task: PipeTask, in pipe: ProjectPipe) async throws {
-        try await service.deleteTask(task.id, in: pipe.id)
+    func requestChanges(_ task: PipeTask, feedback: String, in pipeID: String?, agent: String?) async throws {
+        try await service.requestChanges(task.id, feedback: feedback, in: pipeID, agent: agent)
+        await refresh()
+    }
+
+    func deleteTask(_ task: PipeTask, in pipeID: String?) async throws {
+        try await service.deleteTask(task.id, in: pipeID)
         if expandedTask == task.id { expandedTask = nil }
         await refresh()
     }
 
-    func setStatus(_ status: TaskStatus, for task: PipeTask, in pipe: ProjectPipe, agent: String?) async throws {
-        try await service.setStatus(status, for: task.id, in: pipe.id, agent: agent)
+    func setStatus(_ status: TaskStatus, for task: PipeTask, in pipeID: String?, agent: String?) async throws {
+        try await service.setStatus(status, for: task.id, in: pipeID, agent: agent)
         await refresh()
     }
 

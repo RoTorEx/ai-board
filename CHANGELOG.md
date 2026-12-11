@@ -1,7 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.3] - 2026-12-11
 
+- Support project-level task creation and stream routing (`project` column + nullable `pipe_id` in `pipe_tasks` with zero-loss automatic migration): create tasks directly in a project's **Project Inbox** before or across streams, distribute or move any non-running task between streams in 1 click (desktop UI, `ai-board agent move`, `ai-board pipe move-task`, and MCP `board_tasks(action="move")`), and keep `#ID`, briefs, and report history intact across moves.
+- Add **Project Tasks** view (`All / Inbox / Review / To Do / Active / Drafts / Done`), **Streams** sidebar section, stream selector in the New Task sheet, and inline 1-click stream picker on every task card in `AI Board.app`.
 - Rewrite AI Board into a single-language, zero-dependency Swift 6 SwiftPM package (`AIBoardCore`, `AIBoardApp`, bundled `ai-board` CLI, `AIBoardCoreTests`) following the Voxray macOS app + CLI standard, eliminating the Python runtime and subprocess bridge completely.
 - Unify default runtime storage under `~/.ai-board/` (`tasks.db` and `board.db`, overridable via `AI_BOARD_HOME`), bundle `ai-board` inside `AI Board.app/Contents/MacOS/ai-board` with `~/.local/bin/ai-board` symlink (plus 1-click **Link CLI** in Settings), and add non-destructive SQLite Online Backup API migration (`ai-board import-legacy` and Settings button) from legacy `~/.toolbelt/ai-board/`.
 - Add instant live App ↔ CLI/MCP synchronization via `DistributedNotificationCenter` (`com.rotorex.aiboard.boardChanged`) with leak-free observer cleanup.

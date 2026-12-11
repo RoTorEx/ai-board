@@ -57,7 +57,7 @@ public final class PipeStore: @unchecked Sendable {
     public static func taskSchema(table: String) -> String {
         """
         CREATE TABLE \(table) (
-            id INTEGER PRIMARY KEY, pipe_id TEXT NOT NULL REFERENCES pipes(id),
+            id INTEGER PRIMARY KEY, project TEXT, pipe_id TEXT REFERENCES pipes(id),
             title TEXT NOT NULL, body TEXT NOT NULL,
             status TEXT NOT NULL CHECK(status IN ('draft','queued','running','waiting_review','review','blocked','done')),
             attempt INTEGER NOT NULL DEFAULT 0, queued_at TEXT NOT NULL, claimed_at TEXT,
@@ -68,9 +68,10 @@ public final class PipeStore: @unchecked Sendable {
 
     public static let taskObjects: [String] = [
         "CREATE INDEX pipe_tasks_inbox ON pipe_tasks(pipe_id, status, queued_at, id)",
+        "CREATE INDEX pipe_tasks_project_idx ON pipe_tasks(project, pipe_id, status, id)",
         """
         CREATE UNIQUE INDEX one_legacy_running_task ON pipe_tasks(pipe_id)
-           WHERE status='running' AND member_id IS NULL
+           WHERE status='running' AND member_id IS NULL AND pipe_id IS NOT NULL
         """,
         """
         CREATE UNIQUE INDEX one_member_running_task ON pipe_tasks(member_id)
@@ -137,6 +138,14 @@ public final class PipeStore: @unchecked Sendable {
         return sql.contains("'draft'") && sql.contains("created_at") && sql.contains("member_id") && sql.contains("'waiting_review'")
     }
 
+    public static func supportsProjectTasks(_ db: SQLiteConnection) throws -> Bool {
+        guard let sql = try db.scalarText("SELECT sql FROM sqlite_master WHERE type='table' AND name='pipe_tasks'") else {
+            return false
+        }
+        let cols = try db.tableColumns("pipe_tasks")
+        return cols.contains("project") && !sql.contains("pipe_id TEXT NOT NULL")
+    }
+
     public static func hasTelemetrySchema(_ db: SQLiteConnection) throws -> Bool {
         guard try db.tableExists("worker_thoughts") else { return false }
         let cols = try db.tableColumns("pipe_members")
@@ -159,13 +168,13 @@ public final class PipeStore: @unchecked Sendable {
 
     @discardableResult
     public static func taskWrite<T>(_ db: SQLiteConnection, _ body: () throws -> T) throws -> T {
-        if try supportsMembers(db) {
+        if try supportsMembers(db) && supportsProjectTasks(db) {
             return try db.transaction(write: true, body)
         }
         try db.execute("PRAGMA foreign_keys=OFF")
         defer { try? db.execute("PRAGMA foreign_keys=ON") }
         return try db.transaction(write: true) {
-            if !(try supportsMembers(db)) {
+            if !(try supportsMembers(db) && supportsProjectTasks(db)) {
                 let objects = try db.query(
                     """
                     SELECT name, sql FROM sqlite_master WHERE tbl_name='pipe_tasks'
@@ -175,20 +184,27 @@ public final class PipeStore: @unchecked Sendable {
                 for stmt in memberSchema {
                     try db.execute(stmt)
                 }
-                var columns = "id, pipe_id, title, body, status, attempt, queued_at, claimed_at"
                 let existing = try db.tableColumns("pipe_tasks")
+                var insertCols = ["id", "project", "pipe_id", "title", "body", "status", "attempt", "queued_at", "claimed_at"]
+                let projectExpr = existing.contains("project")
+                    ? "COALESCE(pipe_tasks.project, (SELECT p.project FROM pipes p WHERE p.id=pipe_tasks.pipe_id))"
+                    : "(SELECT p.project FROM pipes p WHERE p.id=pipe_tasks.pipe_id)"
+                var selectCols = ["id", projectExpr, "pipe_id", "title", "body", "status", "attempt", "queued_at", "claimed_at"]
                 for col in ["created_at", "created_by", "member_id"] where existing.contains(col) {
-                    columns += ", \(col)"
+                    insertCols.append(col)
+                    selectCols.append(col)
                 }
                 try db.execute(taskSchema(table: "pipe_tasks_next"))
-                try db.execute("INSERT INTO pipe_tasks_next (\(columns)) SELECT \(columns) FROM pipe_tasks")
+                try db.execute(
+                    "INSERT INTO pipe_tasks_next (\(insertCols.joined(separator: ", "))) SELECT \(selectCols.joined(separator: ", ")) FROM pipe_tasks"
+                )
                 try db.execute("DROP TABLE pipe_tasks")
                 try db.execute("ALTER TABLE pipe_tasks_next RENAME TO pipe_tasks")
                 for stmt in taskObjects {
                     try db.execute(stmt)
                 }
                 let builtIn: Set<String> = [
-                    "pipe_tasks_inbox", "one_running_task", "one_legacy_running_task",
+                    "pipe_tasks_inbox", "pipe_tasks_project_idx", "one_running_task", "one_legacy_running_task",
                     "one_member_running_task", "record_task_creation", "clear_ready_task_member"
                 ]
                 for (name, sql) in objects where !builtIn.contains(name) {
@@ -564,8 +580,9 @@ public final class PipeStore: @unchecked Sendable {
 
     // MARK: - Task Mutations
 
-    public func enqueue(
-        pipeID: String,
+    public func createTask(
+        project rawProject: String?,
+        pipeID: String? = nil,
         title rawTitle: String,
         body rawBody: String,
         request rawRequest: String? = nil,
@@ -575,63 +592,185 @@ public final class PipeStore: @unchecked Sendable {
         let title = try DomainValidation.cleanLine(rawTitle, field: "task title")
         let body = try DomainValidation.validateBody(rawBody, allowEmpty: draft)
         let request = try rawRequest.map { try DomainValidation.cleanLine($0, field: "assignment request") }
-        let db = try connect(initialize: false)
-        let taskID: Int = try Self.taskWrite(db) {
-            _ = try getPipeRow(db, pipeID: pipeID)
+        let cleanedProject = try rawProject.map { try DomainValidation.cleanLine($0, field: "project") }
+        guard cleanedProject != nil || pipeID != nil else {
+            throw BoardError(message: "provide a project or stream for the task")
+        }
+        let db = try connect(initialize: pipeID == nil)
+        let outcome: (id: Int, project: String, pipeID: String?) = try Self.taskWrite(db) {
+            let resolvedProject: String
+            if let pipeID {
+                let pipe = try getPipeRow(db, pipeID: pipeID)
+                if let cleanedProject, pipe.project != cleanedProject {
+                    throw BoardError(message: "target stream belongs to another project")
+                }
+                resolvedProject = pipe.project
+            } else {
+                resolvedProject = cleanedProject!
+            }
+
             if let request {
-                try db.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS pipe_assignment_requests (
-                        pipe_id TEXT NOT NULL REFERENCES pipes(id), request TEXT NOT NULL,
-                        task_id INTEGER NOT NULL REFERENCES pipe_tasks(id), PRIMARY KEY(pipe_id, request)
+                if let pipeID {
+                    try db.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS pipe_assignment_requests (
+                            pipe_id TEXT NOT NULL REFERENCES pipes(id), request TEXT NOT NULL,
+                            task_id INTEGER NOT NULL REFERENCES pipe_tasks(id), PRIMARY KEY(pipe_id, request)
+                        )
+                        """
                     )
-                    """
-                )
-                if let prior = try db.query(
-                    """
-                    SELECT t.id, t.title, t.body FROM pipe_assignment_requests r
-                    JOIN pipe_tasks t ON t.id=r.task_id WHERE r.pipe_id=? AND r.request=?
-                    """,
-                    [.text(pipeID), .text(request)],
-                    map: { ($0.int(0), $0.string(1), $0.string(2)) }
-                ).first {
-                    if prior.1 != title || prior.2 != body {
-                        throw BoardError(message: "this assignment request already has different task text")
+                    if let prior = try db.query(
+                        """
+                        SELECT t.id, t.title, t.body FROM pipe_assignment_requests r
+                        JOIN pipe_tasks t ON t.id=r.task_id WHERE r.pipe_id=? AND r.request=?
+                        """,
+                        [.text(pipeID), .text(request)],
+                        map: { ($0.int(0), $0.string(1), $0.string(2)) }
+                    ).first {
+                        if prior.1 != title || prior.2 != body {
+                            throw BoardError(message: "this assignment request already has different task text")
+                        }
+                        return (prior.0, resolvedProject, pipeID)
                     }
-                    return prior.0
+                } else {
+                    try db.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS project_assignment_requests (
+                            project TEXT NOT NULL, request TEXT NOT NULL,
+                            task_id INTEGER NOT NULL REFERENCES pipe_tasks(id), PRIMARY KEY(project, request)
+                        )
+                        """
+                    )
+                    if let prior = try db.query(
+                        """
+                        SELECT t.id, t.title, t.body, t.pipe_id FROM project_assignment_requests r
+                        JOIN pipe_tasks t ON t.id=r.task_id WHERE r.project=? AND r.request=?
+                        """,
+                        [.text(resolvedProject), .text(request)],
+                        map: { ($0.int(0), $0.string(1), $0.string(2), $0.text(3)) }
+                    ).first {
+                        if prior.1 != title || prior.2 != body {
+                            throw BoardError(message: "this assignment request already has different task text")
+                        }
+                        return (prior.0, resolvedProject, prior.3)
+                    }
                 }
             }
             let now = AIBoardTime.utcStamp()
             try db.run(
                 """
-                INSERT INTO pipe_tasks(pipe_id, title, body, status, queued_at, created_at, created_by)
-                VALUES (?,?,?,?,?,?,?)
+                INSERT INTO pipe_tasks(project, pipe_id, title, body, status, queued_at, created_at, created_by)
+                VALUES (?,?,?,?,?,?,?,?)
                 """,
-                [.text(pipeID), .text(title), .text(body), .text(draft ? "draft" : "queued"), .text(now), .text(now), .text(author)]
+                [
+                    .text(resolvedProject), pipeID.map(SQLValue.text) ?? .null,
+                    .text(title), .text(body), .text(draft ? "draft" : "queued"),
+                    .text(now), .text(now), .text(author)
+                ]
             )
             let createdID = db.lastInsertRowID
             if let request {
-                try db.run(
-                    "INSERT INTO pipe_assignment_requests VALUES (?,?,?)",
-                    [.text(pipeID), .text(request), .integer(createdID)]
-                )
+                if let pipeID {
+                    try db.run(
+                        "INSERT INTO pipe_assignment_requests VALUES (?,?,?)",
+                        [.text(pipeID), .text(request), .integer(createdID)]
+                    )
+                } else {
+                    try db.run(
+                        "INSERT INTO project_assignment_requests VALUES (?,?,?)",
+                        [.text(resolvedProject), .text(request), .integer(createdID)]
+                    )
+                }
             }
-            return createdID
+            return (createdID, resolvedProject, pipeID)
         }
         AIBoardIPC.postBoardChanged()
-        return ["id": taskID, "pipe_id": pipeID]
+        return ["id": outcome.id, "project": outcome.project, "pipe_id": outcome.pipeID ?? NSNull()]
     }
 
-    public func setReadiness(pipeID: String, taskID: Int, ready: Bool) throws -> [String: Any] {
+    public func enqueue(
+        pipeID: String,
+        title rawTitle: String,
+        body rawBody: String,
+        request rawRequest: String? = nil,
+        draft: Bool = false,
+        author: String = "User"
+    ) throws -> [String: Any] {
+        try createTask(project: nil, pipeID: pipeID, title: rawTitle, body: rawBody, request: rawRequest, draft: draft, author: author)
+    }
+
+    public func moveTask(
+        taskID: Int,
+        toPipeID: String?,
+        expectedProject: String? = nil
+    ) throws -> [String: Any] {
+        let db = try connect(initialize: false)
+        let outcome: (project: String, pipeID: String?, status: String) = try Self.taskWrite(db) {
+            guard let row = try db.query(
+                """
+                SELECT t.status, COALESCE(t.project, p.project), t.pipe_id, t.queued_at
+                FROM pipe_tasks t LEFT JOIN pipes p ON p.id=t.pipe_id
+                WHERE t.id=?
+                """,
+                [.integer(taskID)],
+                map: { ($0.string(0), $0.text(1), $0.text(2), $0.string(3)) }
+            ).first else {
+                throw BoardError(message: "unknown task #\(taskID)")
+            }
+            guard let taskProject = row.1 else {
+                throw BoardError(message: "task #\(taskID) has no project")
+            }
+            if let expectedProject, taskProject != expectedProject {
+                throw BoardError(message: "task #\(taskID) belongs to another project")
+            }
+            if row.0 == "running" {
+                throw BoardError(message: "resolve or pause the in-progress task before moving it to another stream")
+            }
+            if let toPipeID {
+                let targetPipe = try getPipeRow(db, pipeID: toPipeID)
+                if targetPipe.project != taskProject {
+                    throw BoardError(message: "target stream belongs to another project")
+                }
+            }
+            if row.2 == toPipeID {
+                return (taskProject, toPipeID, row.0)
+            }
+            let queuedAt = (row.0 == "queued" && toPipeID != nil) ? AIBoardTime.utcStamp() : row.3
+            try db.run(
+                "UPDATE pipe_tasks SET project=?, pipe_id=?, member_id=NULL, queued_at=? WHERE id=?",
+                [.text(taskProject), toPipeID.map(SQLValue.text) ?? .null, .text(queuedAt), .integer(taskID)]
+            )
+            return (taskProject, toPipeID, row.0)
+        }
+        AIBoardIPC.postBoardChanged()
+        return ["id": taskID, "project": outcome.project, "pipe_id": outcome.pipeID ?? NSNull(), "status": outcome.status]
+    }
+
+    private func taskWhereClause(pipeID: String?, project: String?, taskID: Int) -> (sql: String, params: [SQLValue]) {
+        var clauses = ["t.id=?"]
+        var params: [SQLValue] = [.integer(taskID)]
+        if let pipeID {
+            clauses.append("t.pipe_id=?")
+            params.append(.text(pipeID))
+        }
+        if let project {
+            clauses.append("COALESCE(t.project, p.project)=?")
+            params.append(.text(project))
+        }
+        return (clauses.joined(separator: " AND "), params)
+    }
+
+    public func setReadiness(pipeID: String?, taskID: Int, ready: Bool, project: String? = nil) throws -> [String: Any] {
         let targetStatus = ready ? "queued" : "draft"
         let db = try connect(initialize: false)
         try Self.taskWrite(db) {
+            let filter = taskWhereClause(pipeID: pipeID, project: project, taskID: taskID)
             guard let row = try db.query(
-                "SELECT status, body, queued_at FROM pipe_tasks WHERE pipe_id=? AND id=?",
-                [.text(pipeID), .integer(taskID)],
+                "SELECT t.status, t.body, t.queued_at FROM pipe_tasks t LEFT JOIN pipes p ON p.id=t.pipe_id WHERE \(filter.sql)",
+                filter.params,
                 map: { ($0.string(0), $0.string(1), $0.string(2)) }
             ).first else {
-                throw BoardError(message: "unknown task in this pipe")
+                throw BoardError(message: pipeID == nil ? "unknown task #\(taskID)" : "unknown task in this pipe")
             }
             guard row.0 == "draft" || row.0 == "queued" else {
                 throw BoardError(message: "readiness can only change for a draft or an unclaimed ready task")
@@ -651,40 +790,45 @@ public final class PipeStore: @unchecked Sendable {
         return ["id": taskID, "status": targetStatus]
     }
 
-    public func editDraft(pipeID: String, taskID: Int, title rawTitle: String, body rawBody: String) throws -> [String: Any] {
+    public func editDraft(pipeID: String?, taskID: Int, title rawTitle: String, body rawBody: String, project: String? = nil) throws -> [String: Any] {
         let title = try DomainValidation.cleanLine(rawTitle, field: "task title")
         let body = try DomainValidation.validateBody(rawBody, allowEmpty: true)
         let db = try connect(initialize: false)
-        try db.transaction(write: true) {
-            let changed = try db.run(
-                "UPDATE pipe_tasks SET title=?, body=?, queued_at=? WHERE pipe_id=? AND id=? AND status='draft'",
-                [.text(title), .text(body), .text(AIBoardTime.utcStamp()), .text(pipeID), .integer(taskID)]
-            )
-            if changed == 0 {
+        try Self.taskWrite(db) {
+            let filter = taskWhereClause(pipeID: pipeID, project: project, taskID: taskID)
+            guard let status = try db.scalarText(
+                "SELECT t.status FROM pipe_tasks t LEFT JOIN pipes p ON p.id=t.pipe_id WHERE \(filter.sql)",
+                filter.params
+            ), status == "draft" else {
                 throw BoardError(message: "only a draft in this pipe can be edited")
             }
+            try db.run(
+                "UPDATE pipe_tasks SET title=?, body=?, queued_at=? WHERE id=? AND status='draft'",
+                [.text(title), .text(body), .text(AIBoardTime.utcStamp()), .integer(taskID)]
+            )
         }
         AIBoardIPC.postBoardChanged()
         return ["id": taskID, "status": "draft"]
     }
 
-    public func editTask(pipeID: String, taskID: Int, title rawTitle: String, body rawBody: String) throws -> [String: Any] {
+    public func editTask(pipeID: String?, taskID: Int, title rawTitle: String, body rawBody: String, project: String? = nil) throws -> [String: Any] {
         let title = try DomainValidation.cleanLine(rawTitle, field: "task title")
         let db = try connect(initialize: false)
         let status: String = try Self.taskWrite(db) {
+            let filter = taskWhereClause(pipeID: pipeID, project: project, taskID: taskID)
             guard let current = try db.scalarText(
-                "SELECT status FROM pipe_tasks WHERE pipe_id=? AND id=?",
-                [.text(pipeID), .integer(taskID)]
+                "SELECT t.status FROM pipe_tasks t LEFT JOIN pipes p ON p.id=t.pipe_id WHERE \(filter.sql)",
+                filter.params
             ) else {
-                throw BoardError(message: "unknown task in this pipe")
+                throw BoardError(message: pipeID == nil ? "unknown task #\(taskID)" : "unknown task in this pipe")
             }
             guard current == "draft" || current == "queued" else {
                 throw BoardError(message: "only a draft or an unclaimed ready task can be edited")
             }
             let body = try DomainValidation.validateBody(rawBody, allowEmpty: current == "draft")
             try db.run(
-                "UPDATE pipe_tasks SET title=?, body=? WHERE pipe_id=? AND id=?",
-                [.text(title), .text(body), .text(pipeID), .integer(taskID)]
+                "UPDATE pipe_tasks SET title=?, body=? WHERE id=?",
+                [.text(title), .text(body), .integer(taskID)]
             )
             return current
         }
@@ -692,16 +836,17 @@ public final class PipeStore: @unchecked Sendable {
         return ["id": taskID, "status": status]
     }
 
-    public func requestChanges(pipeID: String, taskID: Int, feedback rawFeedback: String, memberID: String? = nil) throws -> [String: Any] {
+    public func requestChanges(pipeID: String?, taskID: Int, feedback rawFeedback: String, memberID: String? = nil, project: String? = nil) throws -> [String: Any] {
         let feedback = try DomainValidation.validateBody(rawFeedback).trimmingCharacters(in: .whitespacesAndNewlines)
         let db = try connect(initialize: false)
         let finalStatus: String = try Self.taskWrite(db) {
+            let filter = taskWhereClause(pipeID: pipeID, project: project, taskID: taskID)
             guard let row = try db.query(
-                "SELECT status, body, attempt, queued_at FROM pipe_tasks WHERE pipe_id=? AND id=?",
-                [.text(pipeID), .integer(taskID)],
-                map: { ($0.string(0), $0.string(1), $0.int(2), $0.string(3)) }
+                "SELECT t.status, t.body, t.attempt, t.queued_at, t.pipe_id FROM pipe_tasks t LEFT JOIN pipes p ON p.id=t.pipe_id WHERE \(filter.sql)",
+                filter.params,
+                map: { ($0.string(0), $0.string(1), $0.int(2), $0.string(3), $0.text(4)) }
             ).first else {
-                throw BoardError(message: "unknown task in this pipe")
+                throw BoardError(message: pipeID == nil ? "unknown task #\(taskID)" : "unknown task in this pipe")
             }
             if row.0 == "running" {
                 throw BoardError(message: "resolve or pause the in-progress task before requesting changes")
@@ -718,11 +863,14 @@ public final class PipeStore: @unchecked Sendable {
             let queuedAt: String
 
             if let memberID {
+                guard let resolvedPipeID = row.4 else {
+                    throw BoardError(message: "assign this task to a stream before assigning it to an agent")
+                }
                 let worker = try getWorkerRow(db, worker: memberID, requireAttached: true)
-                if worker.pipeID != pipeID {
+                if worker.pipeID != resolvedPipeID {
                     throw BoardError(message: "select an agent attached to this pipe")
                 }
-                if try runningTask(db, pipeID: pipeID, memberID: worker.memberID) != nil {
+                if try runningTask(db, pipeID: resolvedPipeID, memberID: worker.memberID) != nil {
                     throw BoardError(message: "this agent already has an in-progress task")
                 }
                 status = "running"
@@ -748,15 +896,16 @@ public final class PipeStore: @unchecked Sendable {
         return ["id": taskID, "status": finalStatus]
     }
 
-    public func setStatus(pipeID: String, taskID: Int, status: String, memberID: String? = nil) throws -> [String: Any] {
+    public func setStatus(pipeID: String?, taskID: Int, status: String, memberID: String? = nil, project: String? = nil) throws -> [String: Any] {
         let db = try connect(initialize: false)
         try Self.taskWrite(db) {
+            let filter = taskWhereClause(pipeID: pipeID, project: project, taskID: taskID)
             guard let row = try db.query(
-                "SELECT status, body, attempt, claimed_at, queued_at, member_id FROM pipe_tasks WHERE pipe_id=? AND id=?",
-                [.text(pipeID), .integer(taskID)],
-                map: { ($0.string(0), $0.string(1), $0.int(2), $0.text(3), $0.string(4), $0.text(5)) }
+                "SELECT t.status, t.body, t.attempt, t.claimed_at, t.queued_at, t.member_id, t.pipe_id FROM pipe_tasks t LEFT JOIN pipes p ON p.id=t.pipe_id WHERE \(filter.sql)",
+                filter.params,
+                map: { ($0.string(0), $0.string(1), $0.int(2), $0.text(3), $0.string(4), $0.text(5), $0.text(6)) }
             ).first else {
-                throw BoardError(message: "unknown task in this pipe")
+                throw BoardError(message: pipeID == nil ? "unknown task #\(taskID)" : "unknown task in this pipe")
             }
             if row.0 == status { return }
             if (status == "queued" || status == "running") && row.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -767,12 +916,15 @@ public final class PipeStore: @unchecked Sendable {
             var claimedAt = row.3
             var queuedAt = row.4
             if status == "running" {
-                let targetRef = try memberID ?? getPipeRow(db, pipeID: pipeID).worker
+                guard let resolvedPipeID = row.6 else {
+                    throw BoardError(message: "assign this task to a stream before starting it")
+                }
+                let targetRef = try memberID ?? getPipeRow(db, pipeID: resolvedPipeID).worker
                 let worker = try getWorkerRow(db, worker: targetRef, requireAttached: true)
-                if worker.pipeID != pipeID {
+                if worker.pipeID != resolvedPipeID {
                     throw BoardError(message: "select an agent attached to this pipe")
                 }
-                if try runningTask(db, pipeID: pipeID, memberID: worker.memberID) != nil {
+                if try runningTask(db, pipeID: resolvedPipeID, memberID: worker.memberID) != nil {
                     throw BoardError(message: "this agent already has an in-progress task")
                 }
                 owner = worker.memberID
@@ -797,23 +949,27 @@ public final class PipeStore: @unchecked Sendable {
         return ["id": taskID, "status": status]
     }
 
-    public func deleteTask(pipeID: String, taskID: Int) throws -> [String: Any] {
+    public func deleteTask(pipeID: String?, taskID: Int, project: String? = nil) throws -> [String: Any] {
         let db = try connect(initialize: false)
-        try db.transaction(write: true) {
+        try Self.taskWrite(db) {
+            let filter = taskWhereClause(pipeID: pipeID, project: project, taskID: taskID)
             guard let status = try db.scalarText(
-                "SELECT status FROM pipe_tasks WHERE pipe_id=? AND id=?",
-                [.text(pipeID), .integer(taskID)]
+                "SELECT t.status FROM pipe_tasks t LEFT JOIN pipes p ON p.id=t.pipe_id WHERE \(filter.sql)",
+                filter.params
             ) else {
-                throw BoardError(message: "unknown task in this pipe")
+                throw BoardError(message: pipeID == nil ? "unknown task #\(taskID)" : "unknown task in this pipe")
             }
             if status == "running" {
                 throw BoardError(message: "resolve the in-progress task before deleting it")
             }
             if try db.tableExists("pipe_assignment_requests") {
-                try db.run("DELETE FROM pipe_assignment_requests WHERE pipe_id=? AND task_id=?", [.text(pipeID), .integer(taskID)])
+                try db.run("DELETE FROM pipe_assignment_requests WHERE task_id=?", [.integer(taskID)])
+            }
+            if try db.tableExists("project_assignment_requests") {
+                try db.run("DELETE FROM project_assignment_requests WHERE task_id=?", [.integer(taskID)])
             }
             try db.run("DELETE FROM pipe_reports WHERE task_id=?", [.integer(taskID)])
-            try db.run("DELETE FROM pipe_tasks WHERE pipe_id=? AND id=?", [.text(pipeID), .integer(taskID)])
+            try db.run("DELETE FROM pipe_tasks WHERE id=?", [.integer(taskID)])
         }
         AIBoardIPC.postBoardChanged()
         return ["id": taskID, "deleted": true]
@@ -1368,16 +1524,46 @@ public final class PipeStore: @unchecked Sendable {
         return worker
     }
 
-    public func taskPage(_ db: SQLiteConnection, pipeID: String, after: Int, limit: Int, includeDrafts: Bool) throws -> [String: Any] {
+    public func taskPage(
+        _ db: SQLiteConnection,
+        project: String? = nil,
+        pipeID: String?,
+        unassignedOnly: Bool = false,
+        after: Int,
+        limit: Int,
+        includeDrafts: Bool
+    ) throws -> [String: Any] {
         try DomainValidation.validatePage(after: after, limit: limit)
+        let hasProjectCol = try db.tableColumns("pipe_tasks").contains("project")
+        let projectExpr = hasProjectCol ? "COALESCE(t.project, p.project)" : "p.project"
+        var clauses = ["t.id>?", "(? OR t.status!='draft')"]
+        var params: [SQLValue] = [.integer(after), .integer(includeDrafts ? 1 : 0)]
+        if let pipeID {
+            clauses.append("t.pipe_id=?")
+            params.append(.text(pipeID))
+        } else if unassignedOnly {
+            clauses.append("t.pipe_id IS NULL")
+        }
+        if let project {
+            clauses.append("\(projectExpr)=?")
+            params.append(.text(project))
+        }
+        params.append(.integer(limit))
         let rows: [[String: Any]] = try db.query(
             """
-            SELECT id, title, status, attempt FROM pipe_tasks
-            WHERE pipe_id=? AND id>? AND (? OR status!='draft') ORDER BY id LIMIT ?
+            SELECT t.id, t.title, t.status, t.attempt, t.pipe_id, p.name
+            FROM pipe_tasks t LEFT JOIN pipes p ON p.id=t.pipe_id
+            WHERE \(clauses.joined(separator: " AND "))
+            ORDER BY t.id LIMIT ?
             """,
-            [.text(pipeID), .integer(after), .integer(includeDrafts ? 1 : 0), .integer(limit)]
+            params
         ) {
-            ["id": $0.int(0), "title": $0.string(1), "status": $0.string(2), "attempt": $0.int(3)]
+            var obj: [String: Any] = [
+                "id": $0.int(0), "title": $0.string(1), "status": $0.string(2), "attempt": $0.int(3)
+            ]
+            if let pid = $0.text(4) { obj["pipe_id"] = pid }
+            if let pname = $0.text(5) { obj["pipe"] = pname }
+            return obj
         }
         let cursor = (rows.last?["id"] as? Int) ?? after
         return ["tasks": rows, "cursor": cursor]
@@ -1387,22 +1573,25 @@ public final class PipeStore: @unchecked Sendable {
         let hideDrafts = scope.isWorker ? 1 : 0
         let boundPipe: SQLValue = scope.pipe.map(SQLValue.text) ?? .null
         let hasMembers = try Self.supportsMembers(db)
+        let hasProjectCol = try db.tableColumns("pipe_tasks").contains("project")
+        let projectExpr = hasProjectCol ? "COALESCE(t.project, p.project)" : "p.project"
         let extraCols = hasMembers ? "t.created_at, t.created_by, t.member_id" : "NULL, NULL, NULL"
         guard let row = try db.query(
             """
-            SELECT t.id, p.name, p.id, t.title, t.body, t.status, t.attempt, \(extraCols)
-            FROM pipe_tasks t JOIN pipes p ON p.id=t.pipe_id
-            WHERE t.id=? AND p.project=? AND (? IS NULL OR p.id=?) AND (NOT ? OR t.status!='draft')
+            SELECT t.id, p.name, t.pipe_id, t.title, t.body, t.status, t.attempt, \(extraCols)
+            FROM pipe_tasks t LEFT JOIN pipes p ON p.id=t.pipe_id
+            WHERE t.id=? AND \(projectExpr)=? AND (? IS NULL OR t.pipe_id=?) AND (NOT ? OR t.status!='draft')
             """,
             [.integer(taskID), .text(scope.project), boundPipe, boundPipe, .integer(hideDrafts)],
             map: {
-                ($0.int(0), $0.string(1), $0.string(2), $0.string(3), $0.string(4), $0.string(5), $0.int(6), $0.text(7), $0.text(8), $0.text(9))
+                ($0.int(0), $0.text(1), $0.text(2), $0.string(3), $0.string(4), $0.string(5), $0.int(6), $0.text(7), $0.text(8), $0.text(9))
             }
         ).first else {
             throw BoardError(message: "that task is outside this agent binding")
         }
         var result: [String: Any] = [
-            "id": row.0, "pipe": row.1, "title": row.3, "body": row.4, "status": row.5, "attempt": row.6
+            "id": row.0, "pipe": row.1 ?? NSNull(), "pipe_id": row.2 ?? NSNull(),
+            "title": row.3, "body": row.4, "status": row.5, "attempt": row.6
         ]
         if hasMembers {
             result["created_at"] = row.7 as Any
@@ -1548,15 +1737,19 @@ public final class PipeStore: @unchecked Sendable {
             let named = try columns.contains("member_id") && db.tableExists("pipe_members")
             let summaries = try selection.project.map { try readPipes(db, in: $0, named: named, now: now) } ?? []
             let projectOrchs = try selection.project.map { try readOrchestrators(db, in: $0, pipeID: nil, columns: columns) } ?? []
-            let activity = try readProjectActivities(db)
-            let attention = try readAttentionItems(db)
+            let activity = try readProjectActivities(db, columns: columns)
+            let attention = try readAttentionItems(db, columns: columns)
             let detail: PipeDetail? = try selection.pipe.flatMap { id in
-                guard summaries.contains(where: { $0.pipe.id == id }) else { return nil }
-                return try readPipeDetail(db, id: id, selection: selection, columns: columns, named: named, now: now)
+                guard let summary = summaries.first(where: { $0.pipe.id == id }) else { return nil }
+                return try readPipeDetail(db, id: id, pipeName: summary.pipe.name, project: summary.pipe.project, selection: selection, columns: columns, named: named, now: now)
             }
+            let projectTasks: ProjectTaskDetail? = try (selection.project != nil && detail == nil)
+                ? readProjectTaskDetail(db, project: selection.project!, selection: selection, columns: columns, named: named)
+                : nil
             return ProjectSnapshot(
                 pipes: summaries.map(\.pipe),
                 detail: detail,
+                projectTasks: projectTasks,
                 projectOrchestrators: projectOrchs,
                 activity: activity,
                 attention: attention
@@ -1564,62 +1757,88 @@ public final class PipeStore: @unchecked Sendable {
         }
     }
 
-    public func taskBody(_ db: SQLiteConnection, id: Int, in pipeID: String) throws -> String {
-        guard let body = try db.scalarText("SELECT body FROM pipe_tasks WHERE id=? AND pipe_id=?", [.integer(id), .text(pipeID)]) else {
+    public func taskBody(_ db: SQLiteConnection, id: Int, in pipeID: String? = nil) throws -> String {
+        let sql = pipeID == nil ? "SELECT body FROM pipe_tasks WHERE id=?" : "SELECT body FROM pipe_tasks WHERE id=? AND pipe_id=?"
+        let params: [SQLValue] = pipeID.map { [.integer(id), .text($0)] } ?? [.integer(id)]
+        guard let body = try db.scalarText(sql, params) else {
             throw BoardError(message: "The selected task is no longer available.")
         }
         return body
     }
 
-    public func latestReport(_ db: SQLiteConnection, id: Int, in pipeID: String) throws -> String {
-        guard let body = try db.scalarText(
-            """
-            SELECT r.body FROM pipe_reports r JOIN pipe_tasks t ON t.id=r.task_id
-            WHERE r.task_id=? AND t.pipe_id=? ORDER BY r.id DESC LIMIT 1
-            """,
-            [.integer(id), .text(pipeID)]
-        ) else {
+    public func latestReport(_ db: SQLiteConnection, id: Int, in pipeID: String? = nil) throws -> String {
+        let sql = pipeID == nil
+            ? "SELECT r.body FROM pipe_reports r WHERE r.task_id=? ORDER BY r.id DESC LIMIT 1"
+            : "SELECT r.body FROM pipe_reports r JOIN pipe_tasks t ON t.id=r.task_id WHERE r.task_id=? AND t.pipe_id=? ORDER BY r.id DESC LIMIT 1"
+        let params: [SQLValue] = pipeID.map { [.integer(id), .text($0)] } ?? [.integer(id)]
+        guard let body = try db.scalarText(sql, params) else {
             throw BoardError(message: "This task has no reports yet.")
         }
         return body
     }
 
-    private func readProjectActivities(_ db: SQLiteConnection) throws -> [String: ProjectActivity] {
+    private func readProjectActivities(_ db: SQLiteConnection, columns: Set<String>) throws -> [String: ProjectActivity] {
+        var pipeCounts: [String: Int] = [:]
+        for (proj, count) in try db.query("SELECT project, COUNT(*) FROM pipes GROUP BY project", map: { ($0.string(0), $0.int(1)) }) {
+            pipeCounts[proj] = count
+        }
+
+        let projectExpr = columns.contains("project") ? "COALESCE(t.project, p.project)" : "p.project"
+        struct TaskAgg {
+            var waitingReview = 0, blocked = 0, running = 0, queued = 0, drafts = 0, unassigned = 0, done = 0
+        }
+        var taskCounts: [String: TaskAgg] = [:]
         let rows = try db.query(
             """
-            SELECT p.project, COUNT(DISTINCT p.id),
+            SELECT \(projectExpr) AS proj,
                    COUNT(CASE WHEN t.status='waiting_review' THEN 1 END),
                    COUNT(CASE WHEN t.status='blocked' THEN 1 END),
                    COUNT(CASE WHEN t.status='running' THEN 1 END),
                    COUNT(CASE WHEN t.status='queued' THEN 1 END),
-                   COUNT(CASE WHEN t.status='draft' THEN 1 END)
-            FROM pipes p LEFT JOIN pipe_tasks t ON t.pipe_id=p.id
-            GROUP BY p.project
+                   COUNT(CASE WHEN t.status='draft' THEN 1 END),
+                   COUNT(CASE WHEN t.pipe_id IS NULL THEN 1 END),
+                   COUNT(CASE WHEN t.status='done' THEN 1 END)
+            FROM pipe_tasks t LEFT JOIN pipes p ON p.id=t.pipe_id
+            WHERE \(projectExpr) IS NOT NULL
+            GROUP BY proj
             """
-        ) {
+        ) { row -> (String, TaskAgg) in
             (
-                $0.string(0),
-                ProjectActivity(
-                    pipes: $0.int(1), waitingReview: $0.int(2), blocked: $0.int(3),
-                    running: $0.int(4), queued: $0.int(5), drafts: $0.int(6)
+                row.string(0),
+                TaskAgg(
+                    waitingReview: row.int(1), blocked: row.int(2), running: row.int(3),
+                    queued: row.int(4), drafts: row.int(5), unassigned: row.int(6), done: row.int(7)
                 )
             )
         }
-        return Dictionary(uniqueKeysWithValues: rows)
+        for (proj, agg) in rows { taskCounts[proj] = agg }
+
+        let allProjects = Set(pipeCounts.keys).union(taskCounts.keys)
+        var result: [String: ProjectActivity] = [:]
+        for proj in allProjects {
+            let t = taskCounts[proj] ?? TaskAgg()
+            result[proj] = ProjectActivity(
+                pipes: pipeCounts[proj] ?? 0,
+                waitingReview: t.waitingReview, blocked: t.blocked, running: t.running,
+                queued: t.queued, drafts: t.drafts, unassigned: t.unassigned, done: t.done
+            )
+        }
+        return result
     }
 
-    private func readAttentionItems(_ db: SQLiteConnection) throws -> [AttentionItem] {
-        try db.query(
+    private func readAttentionItems(_ db: SQLiteConnection, columns: Set<String>) throws -> [AttentionItem] {
+        let projectExpr = columns.contains("project") ? "COALESCE(t.project, p.project)" : "p.project"
+        return try db.query(
             """
-            SELECT t.id, p.project, p.id, p.name, t.title, t.status
-            FROM pipe_tasks t JOIN pipes p ON p.id=t.pipe_id
-            WHERE t.status IN ('blocked','waiting_review')
+            SELECT t.id, \(projectExpr), t.pipe_id, COALESCE(p.name, 'Project Inbox'), t.title, t.status
+            FROM pipe_tasks t LEFT JOIN pipes p ON p.id=t.pipe_id
+            WHERE t.status IN ('blocked','waiting_review') AND \(projectExpr) IS NOT NULL
             ORDER BY CASE t.status WHEN 'blocked' THEN 0 ELSE 1 END, t.id DESC
             LIMIT 25
             """
         ) {
             AttentionItem(
-                id: $0.int(0), project: $0.string(1), pipeId: $0.string(2),
+                id: $0.int(0), project: $0.string(1), pipeId: $0.text(2),
                 pipeName: $0.string(3), title: $0.string(4), status: $0.string(5)
             )
         }
@@ -1692,9 +1911,115 @@ public final class PipeStore: @unchecked Sendable {
         }
     }
 
+    private func readTaskContent(_ db: SQLiteConnection, taskID: Int, reportLimit: Int) throws -> TaskContent {
+        let body = try taskBody(db, id: taskID, in: nil)
+        let reps = try db.query(
+            "SELECT id, task_id, body, kind, attempt, at FROM pipe_reports WHERE task_id=? ORDER BY id DESC LIMIT ?",
+            [.integer(taskID), .integer(reportLimit + 1)]
+        ) { row -> PipeReport in
+            let rawAt = row.string(5)
+            guard let at = AIBoardTime.parseISO8601(rawAt) else {
+                throw BoardError(message: "A report has an invalid timestamp.")
+            }
+            return PipeReport(id: row.int(0), taskId: row.int(1), body: row.string(2),
+                              kind: row.string(3), attempt: row.int(4), at: at, atRaw: rawAt)
+        }
+        return TaskContent(
+            id: taskID, body: body,
+            reports: Array(reps.prefix(reportLimit).reversed()),
+            hasEarlierReports: reps.count > reportLimit
+        )
+    }
+
+    private func readProjectTaskDetail(
+        _ db: SQLiteConnection,
+        project: String,
+        selection: BoardSelection,
+        columns: Set<String>,
+        named: Bool
+    ) throws -> ProjectTaskDetail {
+        let projectExpr = columns.contains("project") ? "COALESCE(t.project, p.project)" : "p.project"
+        let counts = try db.query(
+            """
+            SELECT COUNT(CASE WHEN t.pipe_id IS NULL THEN 1 END),
+                   COUNT(CASE WHEN t.status IN ('waiting_review','review') THEN 1 END),
+                   COUNT(CASE WHEN t.status='queued' THEN 1 END),
+                   COUNT(CASE WHEN t.status IN ('running','blocked') THEN 1 END),
+                   COUNT(CASE WHEN t.status='draft' THEN 1 END),
+                   COUNT(CASE WHEN t.status='done' THEN 1 END),
+                   COUNT(*)
+            FROM pipe_tasks t LEFT JOIN pipes p ON p.id=t.pipe_id
+            WHERE \(projectExpr)=?
+            """,
+            [.text(project)],
+            map: { ($0.int(0), $0.int(1), $0.int(2), $0.int(3), $0.int(4), $0.int(5), $0.int(6)) }
+        ).first ?? (0, 0, 0, 0, 0, 0, 0)
+
+        let label = "m.vendor || ' (' || m.session_name || ') | ' || m.session_id"
+        let createdAt = columns.contains("created_at") ? "t.created_at" : "NULL"
+        let createdBy = columns.contains("created_by") ? "t.created_by" : "NULL"
+        let memberCol = named ? "t.member_id" : "NULL"
+        let memberJoin = named ? "LEFT JOIN pipe_members m ON m.id=t.member_id" : ""
+
+        var clauses = ["\(projectExpr)=?"]
+        var params: [SQLValue] = [.text(project)]
+        if let filterSQL = selection.filter.sqlClause { clauses.append(filterSQL) }
+        let trimmedSearch = selection.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedSearch.isEmpty {
+            let escaped = trimmedSearch
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "%", with: "\\%")
+                .replacingOccurrences(of: "_", with: "\\_")
+            let pattern = "%\(escaped)%"
+            clauses.append("(t.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\' OR COALESCE(p.name, '') LIKE ? ESCAPE '\\' OR CAST(t.id AS TEXT) = ?)")
+            params += [.text(pattern), .text(pattern), .text(pattern), .text(trimmedSearch.trimmingCharacters(in: CharacterSet(charactersIn: "#")))]
+        }
+        params.append(.integer(selection.taskLimit + 1))
+
+        let order = """
+            CASE WHEN t.pipe_id IS NULL THEN 0 ELSE 1 END,
+            CASE t.status
+                WHEN 'blocked' THEN 0 WHEN 'waiting_review' THEN 1 WHEN 'review' THEN 2
+                WHEN 'running' THEN 3 WHEN 'queued' THEN 4 WHEN 'draft' THEN 5 ELSE 6
+            END, t.id DESC
+            """
+        let tasks = try db.query(
+            """
+            SELECT t.id, t.title, t.status, t.attempt, \(createdAt), \(createdBy), \(memberCol),
+                   \(named ? label : "NULL"),
+                   (SELECT COUNT(*) FROM pipe_reports r WHERE r.task_id=t.id),
+                   t.pipe_id, p.name
+            FROM pipe_tasks t LEFT JOIN pipes p ON p.id=t.pipe_id \(memberJoin)
+            WHERE \(clauses.joined(separator: " AND "))
+            ORDER BY \(order) LIMIT ?
+            """,
+            params
+        ) { row in
+            PipeTask(
+                id: row.int(0), title: row.string(1), status: row.string(2), attempt: row.int(3),
+                createdAt: AIBoardTime.parseISO8601(row.text(4)), createdBy: row.text(5),
+                agentId: row.text(6), agent: row.text(7), reportCount: row.int(8),
+                pipeId: row.text(9), pipeName: row.text(10), project: project
+            )
+        }
+        let visible = Array(tasks.prefix(selection.taskLimit))
+        let expanded: TaskContent? = try visible.first { $0.id == selection.expandedTask }.map { task in
+            try readTaskContent(db, taskID: task.id, reportLimit: selection.reportLimit)
+        }
+        return ProjectTaskDetail(
+            project: project, filter: selection.filter, search: selection.search,
+            tasks: visible, hasMoreTasks: tasks.count > visible.count,
+            unassignedCount: counts.0, reviewCount: counts.1, queuedCount: counts.2,
+            activeCount: counts.3, draftsCount: counts.4, doneCount: counts.5,
+            totalCount: counts.6, expanded: expanded
+        )
+    }
+
     private func readPipeDetail(
         _ db: SQLiteConnection,
         id: String,
+        pipeName: String,
+        project: String,
         selection: BoardSelection,
         columns: Set<String>,
         named: Bool,
@@ -1741,7 +2066,8 @@ public final class PipeStore: @unchecked Sendable {
             PipeTask(
                 id: row.int(0), title: row.string(1), status: row.string(2), attempt: row.int(3),
                 createdAt: AIBoardTime.parseISO8601(row.text(4)), createdBy: row.text(5),
-                agentId: row.text(6), agent: row.text(7), reportCount: row.int(8)
+                agentId: row.text(6), agent: row.text(7), reportCount: row.int(8),
+                pipeId: id, pipeName: pipeName, project: project
             )
         }
         let visible = Array(tasks.prefix(selection.taskLimit))
@@ -1817,23 +2143,7 @@ public final class PipeStore: @unchecked Sendable {
 
         let pipeOrchs = try selection.project.map { try readOrchestrators(db, in: $0, pipeID: id, columns: columns) } ?? []
         let expanded: TaskContent? = try visible.first { $0.id == selection.expandedTask }.map { task in
-            let body = try taskBody(db, id: task.id, in: id)
-            let reps = try db.query(
-                "SELECT id, task_id, body, kind, attempt, at FROM pipe_reports WHERE task_id=? ORDER BY id DESC LIMIT ?",
-                [.integer(task.id), .integer(selection.reportLimit + 1)]
-            ) { row -> PipeReport in
-                let rawAt = row.string(5)
-                guard let at = AIBoardTime.parseISO8601(rawAt) else {
-                    throw BoardError(message: "A report has an invalid timestamp.")
-                }
-                return PipeReport(id: row.int(0), taskId: row.int(1), body: row.string(2),
-                                  kind: row.string(3), attempt: row.int(4), at: at, atRaw: rawAt)
-            }
-            return TaskContent(
-                id: task.id, body: body,
-                reports: Array(reps.prefix(selection.reportLimit).reversed()),
-                hasEarlierReports: reps.count > selection.reportLimit
-            )
+            try readTaskContent(db, taskID: task.id, reportLimit: selection.reportLimit)
         }
         return PipeDetail(
             id: id, worker: worker, filter: selection.filter, search: selection.search,

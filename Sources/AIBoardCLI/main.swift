@@ -279,13 +279,22 @@ struct AIBoardCLI {
                                       kind: kind, body: body, forReview: f.bools.contains("--for-review")))
 
         case "tasks":
-            let f = try parseFlags(rest, valueFlags: ["--after", "--limit"])
-            guard let handle = f.positionals.first else { throw BoardError(message: "use: agent tasks SESSION [PIPE]") }
+            let f = try parseFlags(rest, valueFlags: ["--after", "--limit"], boolFlags: ["--inbox", "--all"])
+            guard let handle = f.positionals.first else { throw BoardError(message: "use: agent tasks SESSION [PIPE | --inbox | --all]") }
             let scope = try store.readBinding(db, handle: handle)
-            let pipeID = try store.resolvePipe(db, scope: scope, selector: f.positionals.count > 1 ? f.positionals[1] : nil)
             let after = try intFlag(f.values["--after"], default: 0, name: "--after")
             let limit = try intFlag(f.values["--limit"], default: 25, name: "--limit")
-            emitJSON(try store.taskPage(db, pipeID: pipeID, after: after, limit: limit, includeDrafts: !scope.isWorker))
+            let isInbox = f.bools.contains("--inbox")
+            let isAll = f.bools.contains("--all") || (!scope.isWorker && scope.pipe == nil && f.positionals.count == 1 && !isInbox)
+            if isInbox || isAll {
+                if scope.isWorker || scope.pipe != nil {
+                    throw BoardError(message: "project-wide task listing requires a project orchestrator binding")
+                }
+                emitJSON(try store.taskPage(db, project: scope.project, pipeID: nil, unassignedOnly: isInbox, after: after, limit: limit, includeDrafts: true))
+            } else {
+                let pipeID = try store.resolvePipe(db, scope: scope, selector: f.positionals.count > 1 ? f.positionals[1] : nil)
+                emitJSON(try store.taskPage(db, project: scope.project, pipeID: pipeID, after: after, limit: limit, includeDrafts: !scope.isWorker))
+            }
 
         case "task":
             guard rest.count >= 2, let taskID = Int(rest[1]) else { throw BoardError(message: "use: agent task SESSION TASK_ID") }
@@ -308,15 +317,46 @@ struct AIBoardCLI {
             emitJSON(["reports": reps, "cursor": res.cursor, "workers": workers])
 
         case "assign":
-            let f = try parseFlags(rest, valueFlags: ["--request", "--text", "--file"], boolFlags: ["--draft"])
-            guard f.positionals.count >= 3 else { throw BoardError(message: "use: agent assign SESSION PIPE TITLE --text|--file") }
+            let f = try parseFlags(rest, valueFlags: ["--request", "--text", "--file"], boolFlags: ["--draft", "--inbox"])
+            let toInbox = f.bools.contains("--inbox")
+            guard f.positionals.count >= (toInbox ? 2 : 3) else {
+                throw BoardError(message: "use: agent assign SESSION PIPE TITLE --text|--file (or --inbox SESSION TITLE)")
+            }
             let scope = try store.readBinding(db, handle: f.positionals[0])
-            if scope.isWorker { throw BoardError(message: "assign requires a project orchestrator binding") }
-            let pipeID = try store.resolvePipe(db, scope: scope, selector: f.positionals[1])
+            if scope.isWorker { throw BoardError(message: "assign requires an orchestrator binding") }
+            let pipeID: String?
+            let title: String
+            if toInbox {
+                if scope.pipe != nil { throw BoardError(message: "--inbox requires a project-scoped orchestrator binding") }
+                pipeID = nil
+                title = f.positionals[1]
+            } else {
+                pipeID = try store.resolvePipe(db, scope: scope, selector: f.positionals[1])
+                title = f.positionals[2]
+            }
             let body = try readBody(values: f.values)
             let author = scope.author ?? SessionIdentity(vendor: "Unknown vendor", sessionName: "Unnamed session", sessionID: f.positionals[0]).label
-            emitJSON(try store.enqueue(pipeID: pipeID, title: f.positionals[2], body: body,
-                                       request: f.values["--request"], draft: f.bools.contains("--draft"), author: author))
+            emitJSON(try store.createTask(project: scope.project, pipeID: pipeID, title: title, body: body,
+                                          request: f.values["--request"], draft: f.bools.contains("--draft"), author: author))
+
+        case "move":
+            let f = try parseFlags(rest, valueFlags: ["--pipe"], boolFlags: ["--inbox"])
+            guard f.positionals.count >= 2, let taskID = Int(f.positionals[1]) else {
+                throw BoardError(message: "use: agent move SESSION TASK_ID (--pipe PIPE | --inbox)")
+            }
+            let scope = try store.readBinding(db, handle: f.positionals[0])
+            if scope.isWorker || scope.pipe != nil {
+                throw BoardError(message: "move requires a project-scoped orchestrator binding")
+            }
+            let targetPipe: String?
+            if f.bools.contains("--inbox") {
+                targetPipe = nil
+            } else if let sel = f.values["--pipe"] ?? (f.positionals.count >= 3 ? f.positionals[2] : nil) {
+                targetPipe = try store.resolvePipe(db, scope: scope, selector: sel)
+            } else {
+                throw BoardError(message: "specify --pipe PIPE or --inbox")
+            }
+            emitJSON(try store.moveTask(taskID: taskID, toPipeID: targetPipe, expectedProject: scope.project))
 
         case "set-readiness":
             guard rest.count >= 4, let taskID = Int(rest[2]), (rest[3] == "ready" || rest[3] == "draft") else {
@@ -449,6 +489,23 @@ struct AIBoardCLI {
             guard f.positionals.count >= 2 else { throw BoardError(message: "use: pipe enqueue PIPE TITLE --text|--file") }
             emitJSON(try store.enqueue(pipeID: f.positionals[0], title: f.positionals[1],
                                        body: try readBody(values: f.values), draft: f.bools.contains("--draft")))
+
+        case "create-task":
+            let f = try parseFlags(rest, valueFlags: ["--pipe", "--text", "--file"], boolFlags: ["--draft"])
+            guard f.positionals.count >= 2 else { throw BoardError(message: "use: pipe create-task PROJECT TITLE [--pipe P-...] [--draft] --text|--file") }
+            emitJSON(try store.createTask(project: f.positionals[0], pipeID: f.values["--pipe"], title: f.positionals[1],
+                                          body: try readBody(values: f.values), draft: f.bools.contains("--draft")))
+
+        case "move-task":
+            let f = try parseFlags(rest, valueFlags: ["--pipe", "--project"], boolFlags: ["--inbox"])
+            guard let first = f.positionals.first, let taskID = Int(first) else {
+                throw BoardError(message: "use: pipe move-task TASK_ID (--pipe P-... | --inbox)")
+            }
+            let targetPipe = f.bools.contains("--inbox") ? nil : f.values["--pipe"]
+            guard f.bools.contains("--inbox") || targetPipe != nil else {
+                throw BoardError(message: "specify --pipe P-... or --inbox")
+            }
+            emitJSON(try store.moveTask(taskID: taskID, toPipeID: targetPipe, expectedProject: f.values["--project"]))
 
         case "set-readiness":
             guard rest.count >= 3, let taskID = Int(rest[1]), (rest[2] == "ready" || rest[2] == "draft") else {

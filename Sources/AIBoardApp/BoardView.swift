@@ -102,27 +102,30 @@ struct BoardView: View {
             }
         }
         .sheet(item: $form) { form in
-            EditorSheet(form: form) { title, body, ready in
+            EditorSheet(form: form) { title, body, ready, selectedPipeId in
                 switch form {
                 case .pipe(let project):
                     try await model.create(title, in: project)
-                    showToast("Created pipe \(title)")
+                    showToast("Created stream \(title)")
                 case .renamePipe(let pipe):
                     try await model.renamePipe(pipe, to: title)
-                    showToast("Renamed pipe to \(title)")
-                case .task(let pipe):
-                    try await model.addTask(title, body: body, ready: ready, to: pipe)
-                    if model.taskFilter != .all { model.taskFilter = .all }
-                    showToast(ready ? "Task added to To Do" : "Draft saved")
-                case .editTask(let pipe, let task, _):
-                    try await model.editTask(task, title: title, body: body, in: pipe)
+                    showToast("Renamed stream to \(title)")
+                case .task(let project, _, _):
+                    try await model.addTask(title, body: body, ready: ready, in: project, pipeID: selectedPipeId)
+                    if model.taskFilter != .all && !(selectedPipeId == nil && model.taskFilter == .unassigned) {
+                        model.taskFilter = .all
+                    }
+                    let dest = selectedPipeId == nil ? "Project Inbox" : (model.snapshot?.pipes.first(where: { $0.id == selectedPipeId })?.name ?? "stream")
+                    showToast(ready ? "Task added to \(dest)" : "Draft saved to \(dest)")
+                case .editTask(let pipeId, let task, _):
+                    try await model.editTask(task, title: title, body: body, in: pipeId)
                     showToast("Updated task #\(task.id)")
                 }
             }
         }
         .sheet(item: $reviewTarget) { target in
             RequestChangesSheet(target: target) { feedback, agentId in
-                try await model.requestChanges(target.task, feedback: feedback, in: target.pipe, agent: agentId)
+                try await model.requestChanges(target.task, feedback: feedback, in: target.pipeId, agent: agentId)
                 showToast(agentId == nil ? "Sent #\(target.task.id) back to To Do" : "Reassigned #\(target.task.id) with feedback")
             }
         }
@@ -241,7 +244,7 @@ struct BoardView: View {
             .frame(height: 44)
             if model.projectsWithPipes.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("No projects with pipes yet.")
+                    Text("No active projects yet.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Button("Choose Hop Project…") { choosingProject = true }
@@ -303,23 +306,73 @@ struct BoardView: View {
                 Button {
                     form = .pipe(project)
                 } label: {
-                    Label("New Pipe", systemImage: "plus").labelStyle(.iconOnly)
+                    Label("New Stream", systemImage: "plus").labelStyle(.iconOnly)
                 }
                 .buttonStyle(.borderless)
                 .keyboardShortcut("n", modifiers: [.command, .shift])
-                .help("New Pipe (⇧⌘N)")
+                .help("New Stream (⇧⌘N)")
                 .disabled(!project.available)
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 8)
             Divider()
+
+            let projectActivity = model.snapshot?.activity[project.id]
+            let inboxSelected = model.pipeId == nil
+            Button {
+                model.selectProjectInbox()
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "tray.full")
+                        .foregroundStyle(inboxSelected ? Color.white : Color.accentColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Project Tasks")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(inboxSelected ? .white : .primary)
+                        Text(projectTasksSidebarSubtitle(projectActivity))
+                            .font(.caption2)
+                            .foregroundStyle(inboxSelected ? Color.white.opacity(0.85) : .secondary)
+                    }
+                    Spacer(minLength: 4)
+                    if let unassigned = projectActivity?.unassigned, unassigned > 0 {
+                        Text("\(unassigned)")
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(inboxSelected ? Color.white.opacity(0.24) : Color.orange.opacity(0.18), in: Capsule())
+                            .foregroundStyle(inboxSelected ? .white : .orange)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(inboxSelected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+
+            HStack {
+                Text("Streams")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(model.snapshot?.pipes.count ?? 0)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 4)
+
             List(selection: $model.pipeId) {
                 ForEach(model.snapshot?.pipes ?? []) { pipe in
                     sidebarPipeRow(pipe)
                         .tag(pipe.id)
                         .contextMenu {
-                            Button("Copy Pipe ID") { copy(pipe.id, label: "Copied Pipe ID: \(pipe.id)") }
-                            Button("Rename Pipe…") { form = .renamePipe(pipe) }
+                            Button("Copy Stream / Pipe ID") { copy(pipe.id, label: "Copied Pipe ID: \(pipe.id)") }
+                            Button("Rename Stream…") { form = .renamePipe(pipe) }
                             if pipe.done > 0 {
                                 Divider()
                                 Button("Clear Done Tasks (\(pipe.done))…", role: .destructive) {
@@ -327,7 +380,7 @@ struct BoardView: View {
                                 }
                             }
                             Divider()
-                            Button("Delete Pipe…", role: .destructive) {
+                            Button("Delete Stream…", role: .destructive) {
                                 pendingDelete = .pipe(pipe)
                             }
                             .disabled(pipe.running > 0)
@@ -336,6 +389,14 @@ struct BoardView: View {
             }
             .listStyle(.sidebar)
         }
+    }
+
+    private func projectTasksSidebarSubtitle(_ summary: ProjectActivity?) -> String {
+        guard let summary else { return "Inbox & all streams" }
+        var parts: [String] = []
+        if summary.unassigned > 0 { parts.append("\(summary.unassigned) inbox") }
+        if summary.totalTasks > 0 { parts.append("\(summary.totalTasks) total") }
+        return parts.isEmpty ? "Inbox & all streams" : parts.joined(separator: " · ")
     }
 
     private func sidebarProjectRow(_ project: Project, summary: ProjectActivity?) -> some View {
@@ -363,8 +424,9 @@ struct BoardView: View {
     }
 
     private func projectSummaryLine(_ summary: ProjectActivity?) -> String {
-        guard let summary else { return "0 pipes" }
-        var parts = ["\(summary.pipes) \(summary.pipes == 1 ? "pipe" : "pipes")"]
+        guard let summary else { return "0 streams" }
+        var parts = ["\(summary.pipes) \(summary.pipes == 1 ? "stream" : "streams")"]
+        if summary.unassigned > 0 { parts.append("\(summary.unassigned) inbox") }
         if summary.running > 0 { parts.append("\(summary.running) running") }
         if summary.queued > 0 { parts.append("\(summary.queued) to do") }
         if summary.drafts > 0 && summary.running == 0 && summary.queued == 0 { parts.append("\(summary.drafts) drafts") }
@@ -430,28 +492,123 @@ struct BoardView: View {
                     onDetachWorker: { detach($0, from: $1) },
                     onDetachOrchestrator: { detachOrchestrator($0) }
                 )
-                tasksColumn(pipe, detail: detail)
+                tasksColumn(pipe, detail: detail, project: project)
             }
+        } else if let project = model.project, let projectTasks = model.projectTasks {
+            projectTasksBoard(project, detail: projectTasks)
         } else if model.project == nil {
             projectsHomeBoard
-        } else if model.snapshot?.pipes.isEmpty == true {
-            VStack(spacing: 0) {
-                Placeholder(title: "No Pipes Yet", icon: "tray",
-                            message: model.project?.available == true ? "Create a pipe for your first worker track." : "This Hop project is unavailable.")
-                if let project = model.project, project.available {
-                    Button("New Pipe") { form = .pipe(project) }.controlSize(.large)
-                }
-            }
         } else {
             ProgressView().controlSize(.small)
+        }
+    }
+
+    private func projectTasksBoard(_ project: Project, detail: ProjectTaskDetail) -> some View {
+        let pipes = model.snapshot?.pipes ?? []
+        let isMatching = detail.filter == model.taskFilter && detail.search == model.searchQuery
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(project.name).font(.title2.weight(.semibold))
+                    Text("\(pipes.count) \(pipes.count == 1 ? "stream" : "streams") · \(detail.totalCount) \(detail.totalCount == 1 ? "task" : "tasks") · \(detail.unassignedCount) in Project Inbox")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { form = .pipe(project) } label: {
+                    Label("New Stream", systemImage: "point.3.connected.trianglepath.dotted")
+                }
+                .disabled(!project.available)
+                .help("Create a new stream in \(project.name) (⇧⌘N)")
+                Button { form = .task(project, pipes, nil) } label: {
+                    Label("New Task", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut("n", modifiers: .command)
+                .help("Create a task in \(project.name) (⌘N)")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            Divider()
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) {
+                    Text("Project Tasks").font(.headline)
+                    Spacer()
+                    HStack(spacing: 5) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.caption)
+                        TextField("Search #ID, title, stream, brief…", text: $model.searchQuery)
+                            .textFieldStyle(.plain).font(.callout).focused($searchFocused).frame(width: 210)
+                        if !model.searchQuery.isEmpty {
+                            Button { model.searchQuery = "" } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+                }
+                .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        filterChip(.all, title: "All", count: detail.totalCount, accent: .primary)
+                        filterChip(.unassigned, title: "Inbox", count: detail.unassignedCount, accent: .orange)
+                        filterChip(.needsReview, title: "Review", count: detail.reviewCount, accent: .purple)
+                        filterChip(.ready, title: "To Do", count: detail.queuedCount, accent: .orange)
+                        filterChip(.inProgress, title: "Active", count: detail.activeCount, accent: .blue)
+                        filterChip(.drafts, title: "Drafts", count: detail.draftsCount, accent: .secondary)
+                        filterChip(.done, title: "Done", count: detail.doneCount, accent: .green)
+                    }
+                    .padding(.horizontal, 14).padding(.bottom, 10)
+                }
+
+                if detail.tasks.isEmpty && isMatching {
+                    VStack(spacing: 10) {
+                        Placeholder(
+                            title: model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                ? model.taskFilter.emptyLabel
+                                : "No tasks match \"\(model.searchQuery)\"",
+                            icon: "tray",
+                            message: detail.totalCount == 0
+                                ? "Create tasks at the project level first, then distribute them across streams whenever you're ready."
+                                : "Switch filters or clear search to see other tasks in this project."
+                        )
+                        if detail.totalCount == 0 {
+                            Button("New Task") { form = .task(project, pipes, nil) }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.large)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            if !isMatching {
+                                ProgressView().controlSize(.small).padding(.vertical, 6)
+                            } else {
+                                ForEach(detail.tasks) { task in
+                                    let taskPipe = task.pipeId.flatMap { id in pipes.first(where: { $0.id == id }) }
+                                    taskCard(task, in: taskPipe, project: project, pipes: pipes, members: [], content: detail.expanded)
+                                }
+                                if detail.hasMoreTasks {
+                                    Button("Show More Tasks") { model.showMoreTasks() }.controlSize(.small)
+                                }
+                            }
+                        }
+                        .padding([.horizontal, .bottom], 14)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     private var projectsHomeBoard: some View {
         let activities = Array((model.snapshot?.activity ?? [:]).values)
         let attention = model.snapshot?.attention ?? []
-        let totalProjects = activities.filter { $0.pipes > 0 }.count
+        let totalProjects = activities.filter { $0.hasActivity }.count
         let totalPipes = activities.reduce(0) { $0 + $1.pipes }
+        let totalInbox = activities.reduce(0) { $0 + $1.unassigned }
         let totalRunning = activities.reduce(0) { $0 + $1.running }
         let totalQueued = activities.reduce(0) { $0 + $1.queued }
         let totalReview = activities.reduce(0) { $0 + $1.waitingReview }
@@ -460,7 +617,8 @@ struct BoardView: View {
         return VStack(spacing: 0) {
             HStack(spacing: 14) {
                 overviewStat("Projects", value: totalProjects, accent: .primary)
-                overviewStat("Pipes", value: totalPipes, accent: .secondary)
+                overviewStat("Streams", value: totalPipes, accent: .secondary)
+                overviewStat("Inbox", value: totalInbox, accent: .orange)
                 overviewStat("Running", value: totalRunning, accent: .blue)
                 overviewStat("To Do", value: totalQueued, accent: .orange)
                 overviewStat("Review", value: totalReview, accent: .purple)
@@ -555,7 +713,7 @@ struct BoardView: View {
                 Label("Copy Pipe ID", systemImage: "doc.on.doc")
             }
             .help("Copy Pipe ID to attach board-worker or board-orchestrator")
-            Button { form = .task(pipe) } label: {
+            Button { form = .task(project, model.snapshot?.pipes ?? [], pipe.id) } label: {
                 Label("New Task", systemImage: "plus")
             }
             .buttonStyle(.borderedProminent)
@@ -568,7 +726,8 @@ struct BoardView: View {
 
     // MARK: - Tasks
 
-    private func tasksColumn(_ pipe: ProjectPipe, detail: PipeDetail) -> some View {
+    private func tasksColumn(_ pipe: ProjectPipe, detail: PipeDetail, project: Project) -> some View {
+        let pipes = model.snapshot?.pipes ?? []
         let isMatching = detail.filter == model.taskFilter && detail.search == model.searchQuery
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
@@ -618,7 +777,7 @@ struct BoardView: View {
                             ProgressView().controlSize(.small).padding(.vertical, 6)
                         } else {
                             ForEach(detail.tasks) { task in
-                                taskCard(task, in: pipe, members: detail.members, content: detail.expanded)
+                                taskCard(task, in: pipe, project: project, pipes: pipes, members: detail.members, content: detail.expanded)
                             }
                             if detail.hasMoreTasks {
                                 Button("Show More Tasks") { model.showMoreTasks() }.controlSize(.small)
@@ -663,7 +822,50 @@ struct BoardView: View {
         }
     }
 
-    private func taskCard(_ task: PipeTask, in pipe: ProjectPipe, members: [PipeMember], content: TaskContent?) -> some View {
+    private func streamPicker(_ task: PipeTask, project: Project, pipes: [ProjectPipe]) -> some View {
+        let isInbox = task.pipeId == nil
+        let labelText = task.pipeName ?? "Inbox"
+        return Menu {
+            Button {
+                moveTask(task, to: nil, streamName: "Project Inbox", in: project)
+            } label: {
+                Label("Project Inbox (Unassigned)", systemImage: isInbox ? "checkmark" : "tray")
+            }
+            .disabled(isInbox)
+            if !pipes.isEmpty {
+                Divider()
+                ForEach(pipes) { target in
+                    let isCurrent = task.pipeId == target.id
+                    Button {
+                        moveTask(task, to: target.id, streamName: target.name, in: project)
+                    } label: {
+                        Label(target.name, systemImage: isCurrent ? "checkmark" : "point.3.connected.trianglepath.dotted")
+                    }
+                    .disabled(isCurrent)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isInbox ? "tray" : "point.3.connected.trianglepath.dotted")
+                    .font(.caption2)
+                Text(labelText)
+                    .font(.caption2.weight(.medium))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(isInbox ? Color.orange.opacity(0.14) : Color.secondary.opacity(0.14), in: Capsule())
+            .foregroundStyle(isInbox ? Color.orange : Color.secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .disabled(task.status == "running")
+        .help(task.status == "running" ? "Pause or finish task before moving to another stream" : "Move task to another stream or Project Inbox")
+    }
+
+    private func taskCard(_ task: PipeTask, in pipe: ProjectPipe?, project: Project, pipes: [ProjectPipe], members: [PipeMember], content: TaskContent?) -> some View {
         let expanded = model.expandedTask == task.id
         let accent = statusColor(task.status)
         return VStack(alignment: .leading, spacing: 8) {
@@ -673,6 +875,7 @@ struct BoardView: View {
                         .font(.callout.weight(.semibold)).multilineTextAlignment(.leading)
                 }.buttonStyle(.plain)
                 Spacer()
+                streamPicker(task, project: project, pipes: pipes)
                 Text(task.statusLabel)
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 7).padding(.vertical, 2)
@@ -711,43 +914,55 @@ struct BoardView: View {
         }
         .contextMenu {
             Button("Copy Task ID (#\(task.id))") { copy("#\(task.id)", label: "Copied #\(task.id)") }
-            Button("Copy Brief") { copyBrief(task, in: pipe) }
-            if task.reportCount > 0 { Button("Copy Latest Report") { copyLatestReport(task, in: pipe) } }
-            Button("Copy Nudge") { copy(model.service.nudgePrompt(pipeName: pipe.name, task: task), label: "Nudge copied") }
-            if task.isEditable { Divider(); Button("Edit Task…") { openEditor(task, in: pipe) } }
+            Button("Copy Brief") { copyBrief(task) }
+            if task.reportCount > 0 { Button("Copy Latest Report") { copyLatestReport(task) } }
+            if let pipe {
+                Button("Copy Nudge") { copy(model.service.nudgePrompt(pipeName: pipe.name, task: task), label: "Nudge copied") }
+            }
+            if task.isEditable { Divider(); Button("Edit Task…") { openEditor(task) } }
             if task.canRequestChanges {
-                Button("Request Changes…") { reviewTarget = ReviewTarget(pipe: pipe, task: task, members: members) }
+                Button("Request Changes…") { reviewTarget = ReviewTarget(pipeId: task.pipeId, task: task, members: members) }
             }
             if task.status != "running" {
                 Divider()
-                Button("Delete Task…", role: .destructive) { pendingDelete = .task(pipe, task) }
+                Menu("Move to Stream") {
+                    Button("Project Inbox (Unassigned)") { moveTask(task, to: nil, streamName: "Project Inbox", in: project) }
+                        .disabled(task.pipeId == nil)
+                    if !pipes.isEmpty { Divider() }
+                    ForEach(pipes) { target in
+                        Button(target.name) { moveTask(task, to: target.id, streamName: target.name, in: project) }
+                            .disabled(task.pipeId == target.id)
+                    }
+                }
+                Divider()
+                Button("Delete Task…", role: .destructive) { pendingDelete = .task(task) }
             }
         }
     }
 
     @ViewBuilder
-    private func quickActions(for task: PipeTask, in pipe: ProjectPipe, members: [PipeMember]) -> some View {
+    private func quickActions(for task: PipeTask, in pipe: ProjectPipe?, members: [PipeMember]) -> some View {
         HStack(spacing: 6) {
             switch task.status {
             case "draft":
-                Button("Edit") { openEditor(task, in: pipe) }
+                Button("Edit") { openEditor(task) }
                 Button("Release to To Do") {
-                    changeStatus(.toDo, for: task, in: pipe, toast: "Task #\(task.id) released to To Do")
+                    changeStatus(.toDo, for: task, toast: "Task #\(task.id) released to To Do")
                 }.buttonStyle(.borderedProminent)
             case "queued":
-                Button("Edit") { openEditor(task, in: pipe) }
+                Button("Edit") { openEditor(task) }
             case "waiting_review", "review":
-                Button("Request Changes…") { reviewTarget = ReviewTarget(pipe: pipe, task: task, members: members) }
+                Button("Request Changes…") { reviewTarget = ReviewTarget(pipeId: task.pipeId, task: task, members: members) }
                 Button("Approve") {
-                    changeStatus(.done, for: task, in: pipe, toast: "Task #\(task.id) approved")
+                    changeStatus(.done, for: task, toast: "Task #\(task.id) approved")
                 }.buttonStyle(.borderedProminent)
             case "blocked":
                 Button("Unblock / Feedback…") {
-                    reviewTarget = ReviewTarget(pipe: pipe, task: task, members: members)
+                    reviewTarget = ReviewTarget(pipeId: task.pipeId, task: task, members: members)
                 }.buttonStyle(.borderedProminent)
-                Button("Requeue") { changeStatus(.toDo, for: task, in: pipe, toast: "Task #\(task.id) requeued") }
+                Button("Requeue") { changeStatus(.toDo, for: task, toast: "Task #\(task.id) requeued") }
             case "done":
-                Button("Reopen…") { reviewTarget = ReviewTarget(pipe: pipe, task: task, members: members) }
+                Button("Reopen…") { reviewTarget = ReviewTarget(pipeId: task.pipeId, task: task, members: members) }
             default:
                 EmptyView()
             }
@@ -794,55 +1009,63 @@ struct BoardView: View {
         }
     }
 
-    private func openEditor(_ task: PipeTask, in pipe: ProjectPipe) {
+    private func moveTask(_ task: PipeTask, to pipeID: String?, streamName: String, in project: Project) {
         Task {
             do {
-                let body = try await model.service.taskBody(task.id, in: pipe.id)
-                guard model.pipeId == pipe.id else { return }
-                form = .editTask(pipe, task, body)
+                try await model.moveTask(task, to: pipeID, in: project)
+                showToast("Moved #\(task.id) to \(streamName)")
             } catch { actionError = error.localizedDescription }
         }
     }
 
-    private func copyBrief(_ task: PipeTask, in pipe: ProjectPipe) {
+    private func openEditor(_ task: PipeTask) {
         Task {
             do {
-                let body = try await model.service.taskBody(task.id, in: pipe.id)
+                let body = try await model.service.taskBody(task.id, in: task.pipeId)
+                form = .editTask(task.pipeId, task, body)
+            } catch { actionError = error.localizedDescription }
+        }
+    }
+
+    private func copyBrief(_ task: PipeTask) {
+        Task {
+            do {
+                let body = try await model.service.taskBody(task.id, in: task.pipeId)
                 copy(body, label: "Brief copied")
             } catch { actionError = error.localizedDescription }
         }
     }
 
-    private func copyLatestReport(_ task: PipeTask, in pipe: ProjectPipe) {
+    private func copyLatestReport(_ task: PipeTask) {
         Task {
             do {
-                let body = try await model.service.latestReport(task.id, in: pipe.id)
+                let body = try await model.service.latestReport(task.id, in: task.pipeId)
                 copy(body, label: "Latest report copied")
             } catch { actionError = error.localizedDescription }
         }
     }
 
-    private func statusMenu(_ task: PipeTask, in pipe: ProjectPipe, members: [PipeMember]) -> some View {
+    private func statusMenu(_ task: PipeTask, in pipe: ProjectPipe?, members: [PipeMember]) -> some View {
         Menu {
             ForEach(TaskStatus.allCases, id: \.rawValue) { status in
                 if status == .inProgress && !members.isEmpty {
                     Menu(status.label) {
                         ForEach(members) { member in
                             Button(member.busy ? "\(member.label) (Busy)" : member.label) {
-                                changeStatus(status, for: task, in: pipe, agent: member.id,
+                                changeStatus(status, for: task, agent: member.id,
                                              toast: "Assigned #\(task.id) to \(member.sessionName)")
                             }.disabled(member.busy)
                         }
                     }.disabled(task.status == "running")
                 } else {
-                    Button(status.label) { changeStatus(status, for: task, in: pipe) }
-                        .disabled(status.databaseValue == task.status ||
-                                  (status == .inProgress && (pipe.attachedAt == nil || pipe.running > 0)))
+                    let cannotStart = status == .inProgress && (pipe == nil || pipe?.attachedAt == nil || (pipe?.running ?? 0) > 0)
+                    Button(status.label) { changeStatus(status, for: task) }
+                        .disabled(status.databaseValue == task.status || cannotStart)
                 }
             }
             if task.status != "running" {
                 Divider()
-                Button("Delete Task…", role: .destructive) { pendingDelete = .task(pipe, task) }
+                Button("Delete Task…", role: .destructive) { pendingDelete = .task(task) }
             }
         } label: {
             Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
@@ -851,11 +1074,10 @@ struct BoardView: View {
         .fixedSize()
     }
 
-    private func changeStatus(_ status: TaskStatus, for task: PipeTask, in pipe: ProjectPipe,
-                              agent: String? = nil, toast: String? = nil) {
+    private func changeStatus(_ status: TaskStatus, for task: PipeTask, agent: String? = nil, toast: String? = nil) {
         Task {
             do {
-                try await model.setStatus(status, for: task, in: pipe, agent: agent)
+                try await model.setStatus(status, for: task, in: task.pipeId, agent: agent)
                 if let toast { showToast(toast) }
             } catch { actionError = error.localizedDescription }
         }
@@ -866,8 +1088,8 @@ struct BoardView: View {
         Task {
             do {
                 switch confirmation {
-                case .pipe(let pipe): try await model.deletePipe(pipe); showToast("Deleted pipe \(pipe.name)")
-                case .task(let pipe, let task): try await model.deleteTask(task, in: pipe); showToast("Deleted task #\(task.id)")
+                case .pipe(let pipe): try await model.deletePipe(pipe); showToast("Deleted stream \(pipe.name)")
+                case .task(let task): try await model.deleteTask(task, in: task.pipeId); showToast("Deleted task #\(task.id)")
                 case .clearDone(let pipe): try await model.clearDone(in: pipe); showToast("Cleared completed tasks")
                 }
             } catch { actionError = error.localizedDescription }

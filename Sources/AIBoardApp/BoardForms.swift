@@ -77,7 +77,8 @@ struct ProjectPicker: View {
     private func subtitle(for project: Project, summary: ProjectActivity?) -> String {
         guard project.available else { return "Unavailable" }
         guard let summary, summary.hasActivity else { return project.scope.capitalized }
-        var parts = [project.scope.capitalized, "\(summary.pipes) \(summary.pipes == 1 ? "pipe" : "pipes")"]
+        var parts = [project.scope.capitalized, "\(summary.pipes) \(summary.pipes == 1 ? "stream" : "streams")"]
+        if summary.unassigned > 0 { parts.append("\(summary.unassigned) inbox") }
         if summary.blocked > 0 { parts.append("\(summary.blocked) blocked") }
         if summary.waitingReview > 0 { parts.append("\(summary.waitingReview) review") }
         if summary.running > 0 { parts.append("\(summary.running) running") }
@@ -101,7 +102,7 @@ struct Placeholder: View {
 }
 
 struct ReviewTarget: Identifiable {
-    let pipe: ProjectPipe
+    let pipeId: String?
     let task: PipeTask
     let members: [PipeMember]
     var id: Int { task.id }
@@ -181,28 +182,28 @@ struct RequestChangesSheet: View {
 
 enum DeleteConfirmation {
     case pipe(ProjectPipe)
-    case task(ProjectPipe, PipeTask)
+    case task(PipeTask)
     case clearDone(ProjectPipe)
 
     var title: String {
         switch self {
-        case .pipe(let pipe): return "Delete pipe \"\(pipe.name)\"?"
-        case .task(_, let task): return "Delete task #\(task.id)?"
+        case .pipe(let pipe): return "Delete stream \"\(pipe.name)\"?"
+        case .task(let task): return "Delete task #\(task.id)?"
         case .clearDone(let pipe): return "Clear \(pipe.done) completed tasks?"
         }
     }
 
     var message: String {
         switch self {
-        case .pipe: return "All tasks and reports in this pipe will be permanently removed."
-        case .task(_, let task): return "\"\(task.title)\" and its reports will be permanently removed."
-        case .clearDone: return "Completed tasks and their reports in this pipe will be permanently removed."
+        case .pipe: return "All tasks and reports in this stream will be permanently removed."
+        case .task(let task): return "\"\(task.title)\" and its reports will be permanently removed."
+        case .clearDone: return "Completed tasks and their reports in this stream will be permanently removed."
         }
     }
 
     var confirmLabel: String {
         switch self {
-        case .pipe: return "Delete Pipe"
+        case .pipe: return "Delete Stream"
         case .task: return "Delete Task"
         case .clearDone: return "Clear Done"
         }
@@ -212,14 +213,14 @@ enum DeleteConfirmation {
 enum BoardForm: Identifiable {
     case pipe(Project)
     case renamePipe(ProjectPipe)
-    case task(ProjectPipe)
-    case editTask(ProjectPipe, PipeTask, String)
+    case task(Project, [ProjectPipe], String?)
+    case editTask(String?, PipeTask, String)
 
     var id: String {
         switch self {
         case .pipe(let project): return "project-" + project.id
         case .renamePipe(let pipe): return "rename-" + pipe.id
-        case .task(let pipe): return "pipe-" + pipe.id
+        case .task(let project, _, let pipeId): return "task-\(project.id)-\(pipeId ?? "inbox")"
         case .editTask(_, let task, _): return "edit-\(task.id)"
         }
     }
@@ -233,8 +234,8 @@ enum BoardForm: Identifiable {
 
     var heading: String {
         switch self {
-        case .pipe: return "New Pipe"
-        case .renamePipe: return "Rename Pipe"
+        case .pipe: return "New Stream"
+        case .renamePipe: return "Rename Stream"
         case .task: return "New Task"
         case .editTask(_, let task, _): return task.status == "draft" ? "Edit Draft #\(task.id)" : "Edit Task #\(task.id)"
         }
@@ -249,10 +250,11 @@ enum BoardForm: Identifiable {
 struct EditorSheet: View {
     private enum Field { case title, body }
     let form: BoardForm
-    let save: (String, String, Bool) async throws -> Void
+    let save: (String, String, Bool, String?) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var details = ""
+    @State private var selectedPipeId = ""
     @State private var ready = BoardPreferences.defaultTaskReady
     @State private var saving = false
     @State private var error: String?
@@ -260,8 +262,8 @@ struct EditorSheet: View {
 
     private var saveLabel: String {
         switch form {
-        case .pipe: return "Create Pipe"
-        case .renamePipe: return "Rename Pipe"
+        case .pipe: return "Create Stream"
+        case .renamePipe: return "Rename Stream"
         case .task: return ready ? "Add to To Do" : "Save Draft"
         case .editTask: return "Save Changes"
         }
@@ -281,7 +283,7 @@ struct EditorSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(form.heading).font(.headline)
-            TextField(form.isTask ? "Task title" : "Pipe name", text: $title)
+            TextField(form.isTask ? "Task title" : "Stream name", text: $title)
                 .focused($focused, equals: .title)
                 .onSubmit {
                     if form.isTask {
@@ -290,6 +292,19 @@ struct EditorSheet: View {
                         submit()
                     }
                 }
+            if case .task(_, let pipes, _) = form {
+                HStack(spacing: 8) {
+                    Text("Stream").font(.caption).foregroundStyle(.secondary)
+                    Picker("Stream", selection: $selectedPipeId) {
+                        Text("Project Inbox (Unassigned)").tag("")
+                        ForEach(pipes) { pipe in
+                            Text(pipe.name).tag(pipe.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                }
+            }
             if form.isTask {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
@@ -339,10 +354,11 @@ struct EditorSheet: View {
             }
         }
         .padding(18)
-        .frame(minWidth: form.isTask ? 580 : 400, minHeight: form.isTask ? 440 : 140)
+        .frame(minWidth: form.isTask ? 580 : 400, minHeight: form.isTask ? 460 : 140)
         .onAppear {
             switch form {
             case .renamePipe(let pipe): title = pipe.name
+            case .task(_, _, let defaultPipeId): selectedPipeId = defaultPipeId ?? ""
             case .editTask(_, let task, let body): title = task.title; details = body
             default: break
             }
@@ -354,7 +370,8 @@ struct EditorSheet: View {
         saving = true
         Task {
             do {
-                try await save(title, details, ready)
+                let targetPipe = selectedPipeId.isEmpty ? nil : selectedPipeId
+                try await save(title, details, ready, targetPipe)
                 dismiss()
             } catch {
                 self.error = error.localizedDescription

@@ -165,6 +165,21 @@ final class AIBoardMCPServerTests: XCTestCase {
             "action": "delete", "session": orchSession, "pipe": "Sprint", "task": secondID
         ])
 
+        // Project-level Inbox assign + move to stream via project-scoped orchestrator
+        let projOrch = try callTool(server, name: "board_session", arguments: [
+            "action": "bind", "project": "personal/repo", "role": "orchestrator", "vendor": "Claude", "session_name": "PM"
+        ])
+        let projOrchSession = try XCTUnwrap(projOrch["session"] as? String)
+        let inboxTask = try callTool(server, name: "board_tasks", arguments: [
+            "action": "assign", "session": projOrchSession, "title": "Project-level brief", "body": "Route later"
+        ])
+        let inboxID = try XCTUnwrap(inboxTask["id"] as? Int)
+        XCTAssertTrue(inboxTask["pipe_id"] is NSNull)
+        let movedTask = try callTool(server, name: "board_tasks", arguments: [
+            "action": "move", "session": projOrchSession, "task": inboxID, "pipe": "Sprint"
+        ])
+        XCTAssertEqual(movedTask["pipe_id"] as? String, pipeID)
+
         // Tactical board: add, set, overview, done, archive
         let tacAdd = try callTool(server, name: "board_tactical", arguments: [
             "action": "add", "title": "Ship compact MCP", "project": "ai-board", "status": "in_progress", "priority": 1

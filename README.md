@@ -112,7 +112,7 @@ The bundled native CLI (`ai-board`, symlinked at `~/.local/bin/ai-board -> /Appl
 Register `/Users/<you>/.local/bin/ai-board` with args `["mcp"]` in any MCP client. The server exposes **4 compact action-dispatched tools** (`<= 4,000` bytes / `<= 1,000` tokens total schema footprint):
 
 - `board_session` — `action`: `bind | status | take | resume`
-- `board_tasks` — `action`: `assign | edit | set_readiness | request_changes | set_status | delete | report | reports`
+- `board_tasks` — `action`: `assign | move | edit | set_readiness | request_changes | set_status | delete | report | reports` (supports project-level Inbox creation when `pipe` is omitted and moving non-running tasks across streams)
 - `board_worker` — `action`: `status | thoughts` (live BUSY/IDLE/UNKNOWN verdict and incremental sanitized thought feed; strictly no raw tool stdout)
 - `board_tactical` — `action`: `overview | add | set | done | archive` (tactical `board.db`)
 
