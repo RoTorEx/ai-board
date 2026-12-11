@@ -238,6 +238,25 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             }
             return ["state": "idle"]
 
+        case "create_stream":
+            let name = try reqString(arguments, "pipe")
+            let session = try optString(arguments, "session")
+            let projectArg = try optString(arguments, "project")
+            let targetProject: String
+            if let session {
+                let db = try pipeStore.connect(initialize: false)
+                let scope = try pipeStore.readBinding(db, handle: session)
+                if scope.isWorker || scope.pipe != nil {
+                    throw BoardError(message: "create_stream requires a project-scoped orchestrator binding")
+                }
+                targetProject = scope.project
+            } else if let projectArg {
+                targetProject = projectArg
+            } else {
+                throw BoardError(message: "provide 'project' or a project orchestrator 'session'")
+            }
+            return try pipeStore.createPipe(project: targetProject, name: name)
+
         default:
             throw BoardError(message: "unsupported board_session action '\(action)'")
         }
@@ -603,9 +622,9 @@ public final class AIBoardMCPServer: @unchecked Sendable {
         return [
             tool(
                 name: "board_session",
-                description: "Pipe sessions (bind, status, take, resume).",
+                description: "Pipe sessions (bind, status, take, resume, create_stream).",
                 properties: [
-                    "action": ["type": "string", "enum": ["bind", "status", "take", "resume"]],
+                    "action": ["type": "string", "enum": ["bind", "status", "take", "resume", "create_stream"]],
                     "session": s, "pipe": s, "worker": s, "project": s,
                     "role": ["type": "string", "enum": ["worker", "orchestrator"]],
                     "vendor": s, "session_name": s, "session_id": s, "checkout": s, "journal": s,

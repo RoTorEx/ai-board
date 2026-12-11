@@ -173,6 +173,14 @@ final class PipeStoreTests: XCTestCase {
         XCTAssertEqual(claimed.id, taskID)
         XCTAssertThrowsError(try store.moveTask(taskID: taskID, toPipeID: streamB))
 
+        // Project-level snapshot surfaces workers across streams with their nested tasks!
+        let projTeamSnap = try store.readSnapshot(reader, selection: BoardSelection(
+            project: "personal/alpha", pipe: nil, filter: .all, taskLimit: 20, expandedTask: nil, reportLimit: 10
+        ))
+        XCTAssertEqual(projTeamSnap.projectMembers.count, 1)
+        XCTAssertEqual(projTeamSnap.projectMembers.first?.pipeName, "Backend")
+        XCTAssertEqual(projTeamSnap.projectMembers.first?.tasks.first?.id, taskID)
+
         // Report blocked, then move to Stream B -> preserves task #ID and report history!
         _ = try store.report(worker: memberA, taskID: taskID, attempt: 1, kind: .blocked, body: "Needs UI copy")
         let movedB = try store.moveTask(taskID: taskID, toPipeID: streamB)

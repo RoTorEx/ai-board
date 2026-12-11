@@ -553,8 +553,8 @@ final class BoardModel: ObservableObject {
         await refresh()
     }
 
-    func detach(_ member: PipeMember?, from pipe: ProjectPipe) async throws {
-        try await service.detachWorker(member, from: pipe.id)
+    func detach(_ member: PipeMember?, from pipeId: String) async throws {
+        try await service.detachWorker(member, from: pipeId)
         await refresh()
     }
 

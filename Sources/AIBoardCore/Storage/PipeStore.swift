@@ -1746,11 +1746,15 @@ public final class PipeStore: @unchecked Sendable {
             let projectTasks: ProjectTaskDetail? = try (selection.project != nil && detail == nil)
                 ? readProjectTaskDetail(db, project: selection.project!, selection: selection, columns: columns, named: named)
                 : nil
+            let projectMembers: [PipeMember] = try (selection.project != nil && detail == nil)
+                ? readMembers(db, project: selection.project!, pipeID: nil, named: named, now: now)
+                : []
             return ProjectSnapshot(
                 pipes: summaries.map(\.pipe),
                 detail: detail,
                 projectTasks: projectTasks,
                 projectOrchestrators: projectOrchs,
+                projectMembers: projectMembers,
                 activity: activity,
                 attention: attention
             )
@@ -2072,75 +2076,7 @@ public final class PipeStore: @unchecked Sendable {
         }
         let visible = Array(tasks.prefix(selection.taskLimit))
 
-        var memberTasks: [String: [MemberTask]] = [:]
-        var memberThoughts: [String: [WorkerThought]] = [:]
-        var hasLiveColumns = false
-
-        if named {
-            let assigned = try db.query(
-                """
-                SELECT member_id, id, title, status FROM pipe_tasks
-                WHERE pipe_id=? AND member_id IS NOT NULL AND status != 'done'
-                ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'blocked' THEN 1 WHEN 'waiting_review' THEN 2 WHEN 'review' THEN 3 ELSE 4 END, id DESC
-                """,
-                [.text(id)]
-            ) { ($0.string(0), MemberTask(id: $0.int(1), title: $0.string(2), status: $0.string(3))) }
-            for (mID, task) in assigned { memberTasks[mID, default: []].append(task) }
-
-            let mCols = try db.tableColumns("pipe_members")
-            hasLiveColumns = mCols.contains("live_state") && mCols.contains("active_tool") && mCols.contains("last_activity_at")
-            if try db.tableExists("worker_thoughts") {
-                let rows = try db.query(
-                    """
-                    SELECT w.member_id, w.id, w.task_id, w.kind, w.summary, w.created_at
-                    FROM worker_thoughts w JOIN pipe_members m ON m.id=w.member_id
-                    WHERE m.pipe_id=? AND m.detached_at IS NULL
-                    ORDER BY w.id DESC LIMIT 120
-                    """,
-                    [.text(id)]
-                ) { row -> (String, WorkerThought) in
-                    let rawAt = row.string(5)
-                    return (
-                        row.string(0),
-                        WorkerThought(
-                            id: row.int(1), taskId: row.optionalInt(2), kind: row.string(3),
-                            summary: row.string(4), createdAt: AIBoardTime.parseISO8601(rawAt), createdAtRaw: rawAt
-                        )
-                    )
-                }
-                for (mID, thought) in rows where (memberThoughts[mID]?.count ?? 0) < 25 {
-                    memberThoughts[mID, default: []].append(thought)
-                }
-            }
-        }
-
-        let liveSelect = hasLiveColumns ? "m.live_state, m.active_tool, m.last_activity_at" : "NULL, NULL, NULL"
-        let members: [PipeMember] = named ? try db.query(
-            """
-            SELECT m.id, \(label), m.vendor, m.session_name, m.session_id, m.waiting_until,
-                   (SELECT t.id FROM pipe_tasks t WHERE t.member_id=m.id AND t.status='running' LIMIT 1),
-                   (SELECT t.title FROM pipe_tasks t WHERE t.member_id=m.id AND t.status='running' LIMIT 1),
-                   \(liveSelect)
-            FROM pipe_members m WHERE m.pipe_id=? AND m.detached_at IS NULL ORDER BY m.attached_at, m.id
-            """,
-            [.text(id)]
-        ) { row in
-            let memberID = row.string(0)
-            let waiting = AIBoardTime.parseISO8601(row.text(5)).map { $0 > now } ?? false
-            let taskID = row.optionalInt(6)
-            return PipeMember(
-                id: memberID, label: row.string(1), vendor: row.string(2),
-                sessionName: row.string(3), sessionId: row.string(4),
-                busy: taskID != nil, waiting: waiting,
-                currentTaskId: taskID, currentTaskTitle: row.text(7),
-                tasks: memberTasks[memberID] ?? [],
-                liveState: WorkerLiveState(raw: row.text(8)),
-                activeTool: row.text(9),
-                lastActivityAt: AIBoardTime.parseISO8601(row.text(10)),
-                thoughts: memberThoughts[memberID] ?? []
-            )
-        } : []
-
+        let members = try readMembers(db, project: project, pipeID: id, named: named, now: now)
         let pipeOrchs = try selection.project.map { try readOrchestrators(db, in: $0, pipeID: id, columns: columns) } ?? []
         let expanded: TaskContent? = try visible.first { $0.id == selection.expandedTask }.map { task in
             try readTaskContent(db, taskID: task.id, reportLimit: selection.reportLimit)
@@ -2152,16 +2088,131 @@ public final class PipeStore: @unchecked Sendable {
         )
     }
 
+    private func readMembers(
+        _ db: SQLiteConnection,
+        project: String,
+        pipeID: String?,
+        named: Bool,
+        now: Date
+    ) throws -> [PipeMember] {
+        guard named else { return [] }
+        let label = "m.vendor || ' (' || m.session_name || ') | ' || m.session_id"
+        var memberTasks: [String: [MemberTask]] = [:]
+        var memberThoughts: [String: [WorkerThought]] = [:]
+
+        let assignedSQL: String
+        let assignedParams: [SQLValue]
+        if let pipeID {
+            assignedSQL = """
+                SELECT member_id, id, title, status FROM pipe_tasks
+                WHERE pipe_id=? AND member_id IS NOT NULL AND status != 'done'
+                ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'blocked' THEN 1 WHEN 'waiting_review' THEN 2 WHEN 'review' THEN 3 ELSE 4 END, id DESC
+                """
+            assignedParams = [.text(pipeID)]
+        } else {
+            assignedSQL = """
+                SELECT t.member_id, t.id, t.title, t.status
+                FROM pipe_tasks t JOIN pipes p ON p.id=t.pipe_id
+                WHERE p.project=? AND t.member_id IS NOT NULL AND t.status != 'done'
+                ORDER BY CASE t.status WHEN 'running' THEN 0 WHEN 'blocked' THEN 1 WHEN 'waiting_review' THEN 2 WHEN 'review' THEN 3 ELSE 4 END, t.id DESC
+                """
+            assignedParams = [.text(project)]
+        }
+        let assigned = try db.query(assignedSQL, assignedParams) {
+            ($0.string(0), MemberTask(id: $0.int(1), title: $0.string(2), status: $0.string(3)))
+        }
+        for (mID, task) in assigned { memberTasks[mID, default: []].append(task) }
+
+        let mCols = try db.tableColumns("pipe_members")
+        let hasLiveColumns = mCols.contains("live_state") && mCols.contains("active_tool") && mCols.contains("last_activity_at")
+        if try db.tableExists("worker_thoughts") {
+            let thoughtWhere = pipeID != nil ? "m.pipe_id=? AND m.detached_at IS NULL" : "p.project=? AND m.detached_at IS NULL"
+            let thoughtParam: SQLValue = pipeID.map(SQLValue.text) ?? .text(project)
+            let rows = try db.query(
+                """
+                SELECT w.member_id, w.id, w.task_id, w.kind, w.summary, w.created_at
+                FROM worker_thoughts w
+                JOIN pipe_members m ON m.id=w.member_id
+                JOIN pipes p ON p.id=m.pipe_id
+                WHERE \(thoughtWhere)
+                ORDER BY w.id DESC LIMIT 200
+                """,
+                [thoughtParam]
+            ) { row -> (String, WorkerThought) in
+                let rawAt = row.string(5)
+                return (
+                    row.string(0),
+                    WorkerThought(
+                        id: row.int(1), taskId: row.optionalInt(2), kind: row.string(3),
+                        summary: row.string(4), createdAt: AIBoardTime.parseISO8601(rawAt), createdAtRaw: rawAt
+                    )
+                )
+            }
+            for (mID, thought) in rows where (memberThoughts[mID]?.count ?? 0) < 25 {
+                memberThoughts[mID, default: []].append(thought)
+            }
+        }
+
+        let liveSelect = hasLiveColumns ? "m.live_state, m.active_tool, m.last_activity_at" : "NULL, NULL, NULL"
+        let memberWhere = pipeID != nil ? "m.pipe_id=? AND m.detached_at IS NULL" : "p.project=? AND m.detached_at IS NULL"
+        let memberParam: SQLValue = pipeID.map(SQLValue.text) ?? .text(project)
+        return try db.query(
+            """
+            SELECT m.id, \(label), m.vendor, m.session_name, m.session_id, m.waiting_until,
+                   (SELECT t.id FROM pipe_tasks t WHERE t.member_id=m.id AND t.status='running' LIMIT 1),
+                   (SELECT t.title FROM pipe_tasks t WHERE t.member_id=m.id AND t.status='running' LIMIT 1),
+                   \(liveSelect), m.pipe_id, p.name
+            FROM pipe_members m JOIN pipes p ON p.id=m.pipe_id
+            WHERE \(memberWhere)
+            ORDER BY p.name COLLATE NOCASE, m.attached_at, m.id
+            """,
+            [memberParam]
+        ) { row in
+            let memberID = row.string(0)
+            let waiting = AIBoardTime.parseISO8601(row.text(5)).map { $0 > now } ?? false
+            let taskID = row.optionalInt(6)
+            return PipeMember(
+                id: memberID, label: row.string(1), vendor: row.string(2),
+                sessionName: row.string(3), sessionId: row.string(4),
+                pipeId: row.text(11), pipeName: row.text(12),
+                busy: taskID != nil, waiting: waiting,
+                currentTaskId: taskID, currentTaskTitle: row.text(7),
+                tasks: memberTasks[memberID] ?? [],
+                liveState: WorkerLiveState(raw: row.text(8)),
+                activeTool: row.text(9),
+                lastActivityAt: AIBoardTime.parseISO8601(row.text(10)),
+                thoughts: memberThoughts[memberID] ?? []
+            )
+        }
+    }
+
     private func readOrchestrators(_ db: SQLiteConnection, in project: String, pipeID: String?, columns: Set<String>) throws -> [PipeOrchestrator] {
         guard try db.tableExists("agent_bindings") else { return [] }
         var authored: [String: Int] = [:]
-        if let pipeID, columns.contains("created_by") {
-            let rows = try db.query(
-                "SELECT created_by, COUNT(*) FROM pipe_tasks WHERE pipe_id=? AND created_by IS NOT NULL GROUP BY created_by",
-                [.text(pipeID)]
-            ) { ($0.string(0), $0.int(1)) }
-            authored = Dictionary(uniqueKeysWithValues: rows)
+        if columns.contains("created_by") {
+            if let pipeID {
+                let rows = try db.query(
+                    "SELECT created_by, COUNT(*) FROM pipe_tasks WHERE pipe_id=? AND created_by IS NOT NULL GROUP BY created_by",
+                    [.text(pipeID)]
+                ) { ($0.string(0), $0.int(1)) }
+                authored = Dictionary(uniqueKeysWithValues: rows)
+            } else {
+                let projectExpr = columns.contains("project") ? "COALESCE(t.project, p.project)" : "p.project"
+                let rows = try db.query(
+                    """
+                    SELECT t.created_by, COUNT(*)
+                    FROM pipe_tasks t LEFT JOIN pipes p ON p.id=t.pipe_id
+                    WHERE \(projectExpr)=? AND t.created_by IS NOT NULL
+                    GROUP BY t.created_by
+                    """,
+                    [.text(project)]
+                ) { ($0.string(0), $0.int(1)) }
+                authored = Dictionary(uniqueKeysWithValues: rows)
+            }
         }
+        let pipeNames = Dictionary(
+            uniqueKeysWithValues: try db.query("SELECT id, name FROM pipes WHERE project=?", [.text(project)]) { ($0.string(0), $0.string(1)) }
+        )
         let rows = try db.query("SELECT session, scope FROM agent_bindings ORDER BY rowid DESC") { ($0.string(0), $0.string(1)) }
         var results: [PipeOrchestrator] = []
         for (session, raw) in rows {
@@ -2176,6 +2227,7 @@ public final class PipeStore: @unchecked Sendable {
                 sessionName: scope.sessionName ?? session,
                 sessionId: scope.sessionID ?? session,
                 scopePipeId: scope.pipe,
+                scopePipeName: scope.pipe.flatMap { pipeNames[$0] },
                 author: author,
                 authoredTasks: authored[author] ?? 0
             ))

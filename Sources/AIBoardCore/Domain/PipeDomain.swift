@@ -464,18 +464,20 @@ public struct PipeOrchestrator: Identifiable, Equatable, Sendable {
     public let sessionName: String
     public let sessionId: String
     public let scopePipeId: String?
+    public let scopePipeName: String?
     public let author: String
     public let authoredTasks: Int
 
     public init(
         id: String, vendor: String, sessionName: String, sessionId: String,
-        scopePipeId: String?, author: String, authoredTasks: Int
+        scopePipeId: String?, scopePipeName: String? = nil, author: String, authoredTasks: Int
     ) {
         self.id = id
         self.vendor = vendor
         self.sessionName = sessionName
         self.sessionId = sessionId
         self.scopePipeId = scopePipeId
+        self.scopePipeName = scopePipeName
         self.author = author
         self.authoredTasks = authoredTasks
     }
@@ -489,6 +491,8 @@ public struct PipeMember: Identifiable, Equatable, Sendable {
     public let vendor: String
     public let sessionName: String
     public let sessionId: String
+    public let pipeId: String?
+    public let pipeName: String?
     public let busy: Bool
     public let waiting: Bool
     public let currentTaskId: Int?
@@ -501,6 +505,7 @@ public struct PipeMember: Identifiable, Equatable, Sendable {
 
     public init(
         id: String, label: String, vendor: String, sessionName: String, sessionId: String,
+        pipeId: String? = nil, pipeName: String? = nil,
         busy: Bool, waiting: Bool, currentTaskId: Int?, currentTaskTitle: String?,
         tasks: [MemberTask], liveState: WorkerLiveState = .unknown, activeTool: String? = nil,
         lastActivityAt: Date? = nil, thoughts: [WorkerThought] = []
@@ -510,6 +515,8 @@ public struct PipeMember: Identifiable, Equatable, Sendable {
         self.vendor = vendor
         self.sessionName = sessionName
         self.sessionId = sessionId
+        self.pipeId = pipeId
+        self.pipeName = pipeName
         self.busy = busy
         self.waiting = waiting
         self.currentTaskId = currentTaskId
@@ -710,22 +717,25 @@ public struct ProjectSnapshot: Equatable, Sendable {
     public let detail: PipeDetail?
     public let projectTasks: ProjectTaskDetail?
     public let projectOrchestrators: [PipeOrchestrator]
+    public let projectMembers: [PipeMember]
     public let activity: [String: ProjectActivity]
     public let attention: [AttentionItem]
 
     public init(
         pipes: [ProjectPipe], detail: PipeDetail?, projectTasks: ProjectTaskDetail? = nil,
-        projectOrchestrators: [PipeOrchestrator], activity: [String: ProjectActivity], attention: [AttentionItem]
+        projectOrchestrators: [PipeOrchestrator], projectMembers: [PipeMember] = [],
+        activity: [String: ProjectActivity], attention: [AttentionItem]
     ) {
         self.pipes = pipes
         self.detail = detail
         self.projectTasks = projectTasks
         self.projectOrchestrators = projectOrchestrators
+        self.projectMembers = projectMembers
         self.activity = activity
         self.attention = attention
     }
 
-    public static let empty = ProjectSnapshot(pipes: [], detail: nil, projectTasks: nil, projectOrchestrators: [], activity: [:], attention: [])
+    public static let empty = ProjectSnapshot(pipes: [], detail: nil, projectTasks: nil, projectOrchestrators: [], projectMembers: [], activity: [:], attention: [])
 }
 
 public struct ClaimedTaskRecord: Equatable, Sendable {

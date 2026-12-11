@@ -3,28 +3,31 @@ import SwiftUI
 
 @MainActor
 struct AgentRosterView: View {
-    let pipe: ProjectPipe
+    let pipe: ProjectPipe?
     let orchestrators: [PipeOrchestrator]
     let members: [PipeMember]
     @Binding var isExpanded: Bool
     let statusColor: (String) -> Color
     let onFocusTask: (Int) -> Void
-    let onDetachWorker: (PipeMember?, ProjectPipe) -> Void
+    let onSelectStream: ((String) -> Void)?
+    let onDetachWorker: (PipeMember?, String) -> Void
     let onDetachOrchestrator: (PipeOrchestrator) -> Void
 
     @State private var expandedThoughts: Set<String> = []
 
     var body: some View {
-        let workerCount = members.isEmpty ? (pipe.attachedAt != nil ? 1 : 0) : members.count
-        let activeCount = members.isEmpty ? (pipe.running > 0 ? 1 : 0) : members.filter(\.isLiveActive).count
-        let waitingCount = members.isEmpty ? (pipe.waiting ? 1 : 0) : members.filter(\.waiting).count
+        let workerCount = members.isEmpty ? (pipe?.attachedAt != nil ? 1 : 0) : members.count
+        let activeCount = members.isEmpty ? ((pipe?.running ?? 0) > 0 ? 1 : 0) : members.filter(\.isLiveActive).count
+        let waitingCount = members.isEmpty ? ((pipe?.waiting ?? false) ? 1 : 0) : members.filter(\.waiting).count
         let rosterTitle = summaryTitle(orchestrators: orchestrators.count, workers: workerCount,
                                        active: activeCount, waiting: waitingCount)
 
         DisclosureGroup(rosterTitle, isExpanded: $isExpanded) {
             if orchestrators.isEmpty && workerCount == 0 {
                 HStack(spacing: 6) {
-                    Text("No orchestrators or workers connected yet. Copy Pipe ID or Project ID to attach.")
+                    Text(pipe == nil
+                         ? "No orchestrators or workers connected to this project yet. Copy Project ID to attach a project orchestrator, or open a stream to attach workers."
+                         : "No orchestrators or workers connected yet. Copy Pipe ID or Project ID to attach.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -47,8 +50,8 @@ struct AgentRosterView: View {
                             Text("Workers (\(workerCount))")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                            if members.isEmpty {
-                                legacyWorkerRow
+                            if members.isEmpty, let pipe {
+                                legacyWorkerRow(pipe)
                             } else {
                                 ForEach(members) { member in
                                     workerRow(member)
@@ -75,18 +78,21 @@ struct AgentRosterView: View {
     }
 
     private func orchestratorRow(_ orchestrator: PipeOrchestrator) -> some View {
-        HStack(spacing: 8) {
+        let scopeLabel = orchestrator.isProjectScoped
+            ? "Project"
+            : (orchestrator.scopePipeName.map { "Stream: \($0)" } ?? "Stream")
+        return HStack(spacing: 8) {
             Image(systemName: "person.2.wave.2")
                 .font(.caption)
                 .foregroundStyle(.purple)
             Text("\(orchestrator.vendor) · \(orchestrator.sessionName)").fontWeight(.medium)
             Text(orchestrator.sessionId).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-            Text(orchestrator.isProjectScoped ? "Project" : "Pipe")
+            Text(scopeLabel)
                 .font(.caption2.weight(.semibold))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
-                .background(Color.purple.opacity(0.15), in: Capsule())
-                .foregroundStyle(.purple)
+                .background((orchestrator.isProjectScoped ? Color.purple : Color.indigo).opacity(0.15), in: Capsule())
+                .foregroundStyle(orchestrator.isProjectScoped ? .purple : .indigo)
             if orchestrator.authoredTasks > 0 {
                 Text("\(orchestrator.authoredTasks) \(orchestrator.authoredTasks == 1 ? "task" : "tasks")")
                     .font(.caption)
@@ -100,7 +106,7 @@ struct AgentRosterView: View {
         .controlSize(.small)
     }
 
-    private var legacyWorkerRow: some View {
+    private func legacyWorkerRow(_ pipe: ProjectPipe) -> some View {
         HStack(spacing: 8) {
             Circle()
                 .fill(pipe.running > 0 ? Color.blue : (pipe.waiting ? Color.green : Color.secondary.opacity(0.5)))
@@ -109,9 +115,9 @@ struct AgentRosterView: View {
             Text(pipe.running > 0 ? "Working" : (pipe.waiting ? "Waiting for work" : "Idle"))
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
-            Button("Detach") { onDetachWorker(nil, pipe) }
+            Button("Detach") { onDetachWorker(nil, pipe.id) }
                 .disabled(pipe.running > 0)
-                .help(pipe.running > 0 ? "Resolve the in-progress task before detaching" : "Detach this worker from the pipe")
+                .help(pipe.running > 0 ? "Resolve the in-progress task before detaching" : "Detach this worker from the stream")
         }
         .font(.callout)
         .controlSize(.small)
@@ -149,6 +155,22 @@ struct AgentRosterView: View {
                     .fill(badgeColor)
                     .frame(width: 7, height: 7)
                 Text("\(member.vendor) · \(member.sessionName)").fontWeight(.medium)
+                if pipe == nil, let streamName = member.pipeName, let streamId = member.pipeId {
+                    Button {
+                        onSelectStream?(streamId)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "point.3.connected.trianglepath.dotted").font(.caption2)
+                            Text(streamName).font(.caption2.weight(.medium)).lineLimit(1)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Color.secondary.opacity(0.14), in: Capsule())
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open stream \(streamName)")
+                }
                 Text(member.sessionId).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 Text(member.liveBadgeText)
                     .font(.caption2.weight(.semibold))
@@ -181,9 +203,11 @@ struct AgentRosterView: View {
                     .foregroundStyle(.secondary)
                     .help("Show or hide live worker thoughts and tool activity")
                 }
-                Button("Detach") { onDetachWorker(member, pipe) }
-                    .disabled(member.busy)
-                    .help(member.busy ? "Resolve the in-progress task before detaching" : "Detach this session from the pipe")
+                if let targetPipeId = pipe?.id ?? member.pipeId {
+                    Button("Detach") { onDetachWorker(member, targetPipeId) }
+                        .disabled(member.busy)
+                        .help(member.busy ? "Resolve the in-progress task before detaching" : "Detach this session from the stream")
+                }
             }
 
             if !member.tasks.isEmpty {

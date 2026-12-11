@@ -489,6 +489,7 @@ struct BoardView: View {
                     isExpanded: $agentsExpanded,
                     statusColor: statusColor,
                     onFocusTask: { model.focusTask($0) },
+                    onSelectStream: nil,
                     onDetachWorker: { detach($0, from: $1) },
                     onDetachOrchestrator: { detachOrchestrator($0) }
                 )
@@ -529,6 +530,18 @@ struct BoardView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             Divider()
+
+            AgentRosterView(
+                pipe: nil,
+                orchestrators: model.snapshot?.projectOrchestrators ?? [],
+                members: model.snapshot?.projectMembers ?? [],
+                isExpanded: $agentsExpanded,
+                statusColor: statusColor,
+                onFocusTask: { model.focusTask($0) },
+                onSelectStream: { model.pipeId = $0 },
+                onDetachWorker: { detach($0, from: $1) },
+                onDetachOrchestrator: { detachOrchestrator($0) }
+            )
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
@@ -995,9 +1008,9 @@ struct BoardView: View {
 
     // MARK: - Actions
 
-    private func detach(_ member: PipeMember?, from pipe: ProjectPipe) {
+    private func detach(_ member: PipeMember?, from pipeId: String) {
         Task {
-            do { try await model.detach(member, from: pipe); showToast("Worker detached") }
+            do { try await model.detach(member, from: pipeId); showToast("Worker detached") }
             catch { actionError = error.localizedDescription }
         }
     }

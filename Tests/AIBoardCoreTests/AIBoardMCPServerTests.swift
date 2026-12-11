@@ -180,6 +180,11 @@ final class AIBoardMCPServerTests: XCTestCase {
         ])
         XCTAssertEqual(movedTask["pipe_id"] as? String, pipeID)
 
+        let createdStream = try callTool(server, name: "board_session", arguments: [
+            "action": "create_stream", "session": projOrchSession, "pipe": "QA"
+        ])
+        XCTAssertEqual(createdStream["name"] as? String, "QA")
+
         // Tactical board: add, set, overview, done, archive
         let tacAdd = try callTool(server, name: "board_tactical", arguments: [
             "action": "add", "title": "Ship compact MCP", "project": "ai-board", "status": "in_progress", "priority": 1
