@@ -9,63 +9,39 @@ final class WorkerTelemetryTests: XCTestCase {
         return dir
     }
 
-    func testV022MigrationPreservesRowsAndForeignKeys() throws {
-        let tmp = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: tmp) }
-        let paths = AIBoardPaths(home: tmp)
-
-        let v022Schema: [String] = [
-            PipeStore.fullSchema[0],
-            PipeStore.taskSchema(table: "pipe_tasks")
-        ] + PipeStore.taskObjects + [
-            PipeStore.fullSchema.first { $0.contains("CREATE TABLE pipe_reports") }!,
-            """
-            CREATE TABLE IF NOT EXISTS pipe_members (
-                id TEXT PRIMARY KEY NOT NULL, pipe_id TEXT NOT NULL REFERENCES pipes(id),
-                vendor TEXT NOT NULL COLLATE NOCASE, session_name TEXT NOT NULL, session_id TEXT NOT NULL,
-                attached_at TEXT NOT NULL, detached_at TEXT, wait_id TEXT, waiting_until TEXT
-            )
-            """,
-            "CREATE UNIQUE INDEX IF NOT EXISTS active_pipe_session ON pipe_members(pipe_id, vendor, session_id) WHERE detached_at IS NULL"
-        ]
-
-        let db = try SQLiteConnection.openReadWrite(
-            path: paths.tasksDB.path, privateDirectory: tmp,
-            applicationID: PipeStore.applicationID, schema: v022Schema
-        )
-        let store = PipeStore(paths: paths)
-        let pipeID = try XCTUnwrap(store.createPipe(project: "personal/demo", name: "Backend")["id"] as? String)
-        let member = try store.attachMember(db, invitation: try store.invite(pipeID: pipeID),
-                                            identity: SessionIdentity(vendor: "Claude", sessionName: "W1", sessionID: "sess-v022"))
-        let taskID = try XCTUnwrap(store.enqueue(pipeID: pipeID, title: "Migrate", body: "Brief")["id"] as? Int)
-        _ = try store.claim(worker: member, wait: 0)
-        _ = try store.report(worker: member, taskID: taskID, attempt: 1, kind: .progress, body: "Halfway")
-        XCTAssertFalse(try PipeStore.hasTelemetrySchema(db))
-
-        let telemetry = WorkerTelemetryService(paths: paths)
-        let pulseRes = telemetry.pulse(sessionID: "sess-v022", event: .preTool, tool: "Bash(swift test)")
-        XCTAssertEqual(pulseRes["matched"] as? Bool, true)
-        XCTAssertEqual(pulseRes["live_state"] as? String, "running_tool")
-
-        XCTAssertTrue(try PipeStore.hasTelemetrySchema(db))
-        XCTAssertTrue(try db.query("PRAGMA foreign_key_check") { $0.string(0) }.isEmpty)
-        XCTAssertEqual(try db.scalarInt("SELECT COUNT(*) FROM pipe_tasks"), 1)
-        XCTAssertEqual(try db.scalarInt("SELECT COUNT(*) FROM worker_thoughts"), 1)
+    private func makeFakeHop(in dir: URL, projectDir: URL) throws -> URL {
+        let hop = dir.appending(path: "hop")
+        let script = """
+        #!/bin/sh
+        echo '[{"scope":"personal","name":"demo","path":"\(projectDir.path)","available":true,"jump_root":false}]'
+        """
+        try script.write(to: hop, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hop.path)
+        return hop
     }
 
     func testIncrementalPulseLifecycleDedupeCapClipAndCanaryStrip() throws {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }
-        let paths = AIBoardPaths(home: tmp)
+        let projDir = tmp.appending(path: "demo")
+        try FileManager.default.createDirectory(at: projDir, withIntermediateDirectories: true)
+        let hop = try makeFakeHop(in: tmp, projectDir: projDir)
+
+        let paths = AIBoardPaths(home: tmp.appending(path: "home"))
         let store = PipeStore(paths: paths)
         let telemetry = WorkerTelemetryService(paths: paths)
 
-        let pipeID = try XCTUnwrap(store.createPipe(project: "personal/demo", name: "Core")["id"] as? String)
+        let streamID = try XCTUnwrap(store.createStream(project: "personal/demo", name: "Core", hopBinary: hop)["id"] as? String)
+        let bound = try store.bindAgent(
+            target: streamID, role: "worker", checkout: projDir,
+            vendor: "Claude", sessionName: "W1", sessionID: "claude-live-1", hopBinary: hop
+        )
+        let member = try XCTUnwrap(bound["member_id"] as? String)
         let db = try store.connect(initialize: false)
-        let member = try store.attachMember(db, invitation: try store.invite(pipeID: pipeID),
-                                            identity: SessionIdentity(vendor: "Claude", sessionName: "W1", sessionID: "claude-live-1"))
-        let taskID = try XCTUnwrap(store.enqueue(pipeID: pipeID, title: "Telemetry", body: "Brief")["id"] as? Int)
-        _ = try store.claim(worker: member, wait: 0)
+
+        let created = try store.createTask(project: nil, streamID: streamID, title: "Telemetry", body: "Brief")
+        let taskID = try XCTUnwrap(created["id"] as? String)
+        _ = try store.claim(memberID: member, wait: 0)
 
         let journal = tmp.appending(path: "claude.jsonl")
         try """
@@ -84,6 +60,7 @@ final class WorkerTelemetryTests: XCTestCase {
         XCTAssertEqual(p1.verdict, .busy)
         XCTAssertEqual(p1.liveState, .runningTool)
         XCTAssertEqual(p1.taskID, taskID)
+        XCTAssertEqual(p1.taskSeq, 1)
         XCTAssertEqual(p1.thoughts.map(\.kind), ["thinking", "tool_start"])
 
         let canary = String(repeating: "HUGE_STDOUT_CANARY_99999 ", count: 200)
@@ -100,7 +77,8 @@ final class WorkerTelemetryTests: XCTestCase {
         _ = telemetry.pulse(sessionID: "claude-live-1", event: .postTool, tool: "Bash(swift test)", status: "ok", callID: "c1")
         _ = telemetry.pulse(sessionID: "claude-live-1", event: .stop)
 
-        let p2 = try telemetry.peek(db: db, target: String(taskID), after: p1.latestCursor, limit: 10)
+        // Peek by task UUID!
+        let p2 = try telemetry.peek(db: db, target: taskID, after: p1.latestCursor, limit: 10)
         XCTAssertEqual(p2.verdict, .idle)
         XCTAssertEqual(p2.liveState, .idle)
         XCTAssertEqual(p2.thoughts.map(\.kind), ["tool_done", "assistant_note"])
@@ -122,11 +100,11 @@ final class WorkerTelemetryTests: XCTestCase {
         let missingTelemetry = WorkerTelemetryService(paths: missingPaths)
         let r0 = missingTelemetry.pulse(sessionID: "non-board", event: .preTool, tool: "Read(a)")
         XCTAssertEqual(r0["matched"] as? Bool, false)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: missingPaths.tasksDB.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missingPaths.boardDB.path))
 
         let paths = AIBoardPaths(home: tmp)
         let store = PipeStore(paths: paths)
-        _ = try store.createPipe(project: "personal/demo", name: "Core")
+        _ = try store.createStream(project: "personal/demo", name: "Core")
         let telemetry = WorkerTelemetryService(paths: paths)
         _ = telemetry.pulse(sessionID: "warmup", event: .preTool, tool: "Read(a)")
 
@@ -142,6 +120,10 @@ final class WorkerTelemetryTests: XCTestCase {
     func testAllFiveClientJournalFormatsBusyAndIdle() throws {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }
+        let projDir = tmp.appending(path: "demo")
+        try FileManager.default.createDirectory(at: projDir, withIntermediateDirectories: true)
+        let hop = try makeFakeHop(in: tmp, projectDir: projDir)
+
         let canary = "HUGE_STDOUT_LEAK_TOKEN_XYZ"
         let now = AIBoardTime.parseISO8601("2026-12-10T18:05:00Z")!
 
@@ -205,19 +187,21 @@ final class WorkerTelemetryTests: XCTestCase {
             )
         ]
 
-        let paths = AIBoardPaths(home: tmp)
+        let paths = AIBoardPaths(home: tmp.appending(path: "home"))
         let store = PipeStore(paths: paths)
         let telemetry = WorkerTelemetryService(paths: paths)
-        let pipeID = try XCTUnwrap(store.createPipe(project: "personal/demo", name: "Clients")["id"] as? String)
+        let streamID = try XCTUnwrap(store.createStream(project: "personal/demo", name: "Clients", hopBinary: hop)["id"] as? String)
         let db = try store.connect(initialize: false)
-        let inv = try store.invite(pipeID: pipeID)
 
         for fx in fixtures {
             let file = tmp.appending(path: "\(fx.client).jsonl")
             try (fx.busy + "\n").write(to: file, atomically: true, encoding: .utf8)
-            let m = try store.attachMember(db, invitation: inv,
-                                           identity: SessionIdentity(vendor: fx.client.capitalized, sessionName: fx.client, sessionID: "sid-\(fx.client)"))
-            telemetry.attachJournalPath(db: db, memberID: m, sessionID: "sid-\(fx.client)", vendor: fx.client, explicitJournal: file.path)
+            let bound = try store.bindAgent(
+                target: streamID, role: "worker", checkout: projDir,
+                vendor: fx.client.capitalized, sessionName: fx.client, sessionID: "sid-\(fx.client)",
+                journalPath: file.path, hopBinary: hop
+            )
+            let m = try XCTUnwrap(bound["member_id"] as? String)
 
             let busyView = try telemetry.peek(db: db, target: m, after: 0, limit: 10, now: now)
             XCTAssertEqual(busyView.verdict, .busy, "\(fx.client) should be BUSY")
@@ -240,12 +224,19 @@ final class WorkerTelemetryTests: XCTestCase {
     func testConcurrentWALPulsesAndPeeks() throws {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }
-        let paths = AIBoardPaths(home: tmp)
+        let projDir = tmp.appending(path: "demo")
+        try FileManager.default.createDirectory(at: projDir, withIntermediateDirectories: true)
+        let hop = try makeFakeHop(in: tmp, projectDir: projDir)
+
+        let paths = AIBoardPaths(home: tmp.appending(path: "home"))
         let store = PipeStore(paths: paths)
-        let pipeID = try XCTUnwrap(store.createPipe(project: "personal/demo", name: "WAL")["id"] as? String)
+        let streamID = try XCTUnwrap(store.createStream(project: "personal/demo", name: "WAL", hopBinary: hop)["id"] as? String)
+        let bound = try store.bindAgent(
+            target: streamID, role: "worker", checkout: projDir,
+            vendor: "Codex", sessionName: "stress", sessionID: "sid-wal", hopBinary: hop
+        )
+        let memberID = try XCTUnwrap(bound["member_id"] as? String)
         let db = try store.connect(initialize: false)
-        let inv = try store.invite(pipeID: pipeID)
-        let memberID = try store.attachMember(db, invitation: inv, identity: SessionIdentity(vendor: "Codex", sessionName: "stress", sessionID: "sid-wal"))
 
         final class LockedErrors: @unchecked Sendable {
             private let lock = NSLock()

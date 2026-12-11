@@ -64,7 +64,7 @@ struct BoardView: View {
                 .popover(isPresented: $choosingProject, arrowEdge: .bottom) {
                     ProjectPicker(projects: model.projects,
                                   activity: model.snapshot?.activity ?? [:],
-                                  selection: model.project?.id,
+                                  selection: model.project?.hopKey,
                                   loading: model.loadingProjects,
                                   error: model.catalogError) { project in
                         model.select(project)
@@ -75,13 +75,13 @@ struct BoardView: View {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
-                if let project = model.project {
-                    Button {
-                        copy(project.id, label: "Copied project ID: \(project.id)")
-                    } label: {
-                        Label("Copy Project ID", systemImage: "doc.on.doc")
-                    }
-                    .help("Copy Hop project key (\(project.id)) for board-orchestrator")
+                if let uuid = model.projectUUID {
+                    idCopyAndDragControl(
+                        label: "Copy Project ID",
+                        uuid: uuid,
+                        entityTitle: "Project ID",
+                        toastLabel: "Copied Project ID: \(uuid)"
+                    )
                 }
             }
         }
@@ -117,16 +117,16 @@ struct BoardView: View {
                     }
                     let dest = selectedPipeId == nil ? "Project Inbox" : (model.snapshot?.pipes.first(where: { $0.id == selectedPipeId })?.name ?? "stream")
                     showToast(ready ? "Task added to \(dest)" : "Draft saved to \(dest)")
-                case .editTask(let pipeId, let task, _):
-                    try await model.editTask(task, title: title, body: body, in: pipeId)
-                    showToast("Updated task #\(task.id)")
+                case .editTask(let task, _):
+                    try await model.editTask(task, title: title, body: body)
+                    showToast("Updated task #\(task.seq)")
                 }
             }
         }
         .sheet(item: $reviewTarget) { target in
             RequestChangesSheet(target: target) { feedback, agentId in
-                try await model.requestChanges(target.task, feedback: feedback, in: target.pipeId, agent: agentId)
-                showToast(agentId == nil ? "Sent #\(target.task.id) back to To Do" : "Reassigned #\(target.task.id) with feedback")
+                try await model.requestChanges(target.task, feedback: feedback, agent: agentId)
+                showToast(agentId == nil ? "Sent #\(target.task.seq) back to To Do" : "Reassigned #\(target.task.seq) with feedback")
             }
         }
         .alert("AI Board", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
@@ -150,6 +150,39 @@ struct BoardView: View {
 
     private var totalAttentionCount: Int? {
         model.snapshot?.attention.count
+    }
+
+    /// Reusable Copy ID button + adjacent Drag & Drop handle that transfers pure UUIDv7 text to any client.
+    private func idCopyAndDragControl(label: String, uuid: String, entityTitle: String, toastLabel: String) -> some View {
+        HStack(spacing: 4) {
+            Button {
+                copy(uuid, label: toastLabel)
+            } label: {
+                Label(label, systemImage: "doc.on.doc")
+            }
+            .help("Copy \(entityTitle) (\(uuid))")
+
+            Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 22)
+                .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary))
+                .contentShape(RoundedRectangle(cornerRadius: 5))
+                .help("Drag \(entityTitle) (\(uuid)) directly into any agent chat or terminal")
+                .accessibilityLabel("Drag \(entityTitle)")
+                .draggable(uuid) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc.on.doc")
+                        Text("\(entityTitle): \(String(uuid.prefix(13)))…")
+                            .font(.caption.monospaced())
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.quaternary))
+                }
+        }
     }
 
     // MARK: - Sidebar
@@ -256,7 +289,7 @@ struct BoardView: View {
             } else {
                 List {
                     ForEach(model.projectsWithPipes) { project in
-                        let summary = model.snapshot?.activity[project.id]
+                        let summary = model.snapshot?.activity[project.hopKey]
                         Button {
                             model.select(project)
                         } label: {
@@ -271,7 +304,7 @@ struct BoardView: View {
     }
 
     private func projectPipesSidebar(_ project: Project) -> some View {
-        let otherAttention = (model.snapshot?.attention ?? []).filter { $0.project != project.id }.count
+        let otherAttention = (model.snapshot?.attention ?? []).filter { $0.project != project.hopKey }.count
         return VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Button {
@@ -317,7 +350,7 @@ struct BoardView: View {
             .padding(.bottom, 8)
             Divider()
 
-            let projectActivity = model.snapshot?.activity[project.id]
+            let projectActivity = model.snapshot?.activity[project.hopKey]
             let inboxSelected = model.pipeId == nil
             Button {
                 model.selectProjectInbox()
@@ -371,7 +404,7 @@ struct BoardView: View {
                     sidebarPipeRow(pipe)
                         .tag(pipe.id)
                         .contextMenu {
-                            Button("Copy Stream / Pipe ID") { copy(pipe.id, label: "Copied Pipe ID: \(pipe.id)") }
+                            Button("Copy Stream ID") { copy(pipe.id, label: "Copied Stream ID: \(pipe.id)") }
                             Button("Rename Stream…") { form = .renamePipe(pipe) }
                             if pipe.done > 0 {
                                 Divider()
@@ -510,7 +543,17 @@ struct BoardView: View {
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(project.name).font(.title2.weight(.semibold))
+                    HStack(spacing: 8) {
+                        Text(project.name).font(.title2.weight(.semibold))
+                        if let uuid = model.projectUUID {
+                            Text(uuid)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
+                                .textSelection(.enabled)
+                        }
+                    }
                     Text("\(pipes.count) \(pipes.count == 1 ? "stream" : "streams") · \(detail.totalCount) \(detail.totalCount == 1 ? "task" : "tasks") · \(detail.unassignedCount) in Project Inbox")
                         .font(.callout).foregroundStyle(.secondary)
                 }
@@ -549,8 +592,8 @@ struct BoardView: View {
                     Spacer()
                     HStack(spacing: 5) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.caption)
-                        TextField("Search #ID, title, stream, brief…", text: $model.searchQuery)
-                            .textFieldStyle(.plain).font(.callout).focused($searchFocused).frame(width: 210)
+                        TextField("Search #number, UUID, title, stream…", text: $model.searchQuery)
+                            .textFieldStyle(.plain).font(.callout).focused($searchFocused).frame(width: 220)
                         if !model.searchQuery.isEmpty {
                             Button { model.searchQuery = "" } label: {
                                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
@@ -661,7 +704,7 @@ struct BoardView: View {
                                             .background(accent.opacity(0.16), in: Capsule())
                                             .foregroundStyle(accent)
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text("#\(item.id) \(item.title)").font(.callout.weight(.semibold)).lineLimit(1)
+                                            Text("#\(item.seq) \(item.title)").font(.callout.weight(.semibold)).lineLimit(1)
                                             Text("\(item.project.split(separator: "/").last.map(String.init) ?? item.project) · \(item.pipeName)")
                                                 .font(.caption).foregroundStyle(.secondary)
                                         }
@@ -691,7 +734,7 @@ struct BoardView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Placeholder(title: "All Clear", icon: "checkmark.circle",
-                            message: "Nothing is blocked or waiting for review.\nSelect a project on the left to open its pipes.")
+                            message: "Nothing is blocked or waiting for review.\nSelect a project on the left to open its streams.")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -713,7 +756,7 @@ struct BoardView: View {
                 HStack(spacing: 8) {
                     Text(pipe.name).font(.title2.weight(.semibold))
                     Text(pipe.id)
-                        .font(.caption.monospaced())
+                        .font(.caption2.monospaced())
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
@@ -722,10 +765,12 @@ struct BoardView: View {
                 Text(pipe.status).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
-            Button { copy(pipe.id, label: "Copied Pipe ID: \(pipe.id)") } label: {
-                Label("Copy Pipe ID", systemImage: "doc.on.doc")
-            }
-            .help("Copy Pipe ID to attach board-worker or board-orchestrator")
+            idCopyAndDragControl(
+                label: "Copy Stream ID",
+                uuid: pipe.id,
+                entityTitle: "Stream ID",
+                toastLabel: "Copied Stream ID: \(pipe.id)"
+            )
             Button { form = .task(project, model.snapshot?.pipes ?? [], pipe.id) } label: {
                 Label("New Task", systemImage: "plus")
             }
@@ -748,8 +793,8 @@ struct BoardView: View {
                 Spacer()
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.caption)
-                    TextField("Search #ID, title, brief…", text: $model.searchQuery)
-                        .textFieldStyle(.plain).font(.callout).focused($searchFocused).frame(width: 190)
+                    TextField("Search #number, UUID, title…", text: $model.searchQuery)
+                        .textFieldStyle(.plain).font(.callout).focused($searchFocused).frame(width: 200)
                     if !model.searchQuery.isEmpty {
                         Button { model.searchQuery = "" } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
@@ -926,11 +971,12 @@ struct BoardView: View {
             RoundedRectangle(cornerRadius: 2).fill(accent.opacity(0.85)).frame(width: 3).padding(.vertical, 6)
         }
         .contextMenu {
-            Button("Copy Task ID (#\(task.id))") { copy("#\(task.id)", label: "Copied #\(task.id)") }
+            Button("Copy Task #\(task.seq)") { copy("#\(task.seq)", label: "Copied #\(task.seq)") }
+            Button("Copy Task UUID") { copy(task.id, label: "Copied Task UUID: \(task.id)") }
             Button("Copy Brief") { copyBrief(task) }
             if task.reportCount > 0 { Button("Copy Latest Report") { copyLatestReport(task) } }
             if let pipe {
-                Button("Copy Nudge") { copy(model.service.nudgePrompt(pipeName: pipe.name, task: task), label: "Nudge copied") }
+                Button("Copy Nudge") { copy(model.service.nudgePrompt(streamName: pipe.name, task: task), label: "Nudge copied") }
             }
             if task.isEditable { Divider(); Button("Edit Task…") { openEditor(task) } }
             if task.canRequestChanges {
@@ -960,20 +1006,20 @@ struct BoardView: View {
             case "draft":
                 Button("Edit") { openEditor(task) }
                 Button("Release to To Do") {
-                    changeStatus(.toDo, for: task, toast: "Task #\(task.id) released to To Do")
+                    changeStatus(.toDo, for: task, toast: "Task #\(task.seq) released to To Do")
                 }.buttonStyle(.borderedProminent)
             case "queued":
                 Button("Edit") { openEditor(task) }
             case "waiting_review", "review":
                 Button("Request Changes…") { reviewTarget = ReviewTarget(pipeId: task.pipeId, task: task, members: members) }
                 Button("Approve") {
-                    changeStatus(.done, for: task, toast: "Task #\(task.id) approved")
+                    changeStatus(.done, for: task, toast: "Task #\(task.seq) approved")
                 }.buttonStyle(.borderedProminent)
             case "blocked":
                 Button("Unblock / Feedback…") {
                     reviewTarget = ReviewTarget(pipeId: task.pipeId, task: task, members: members)
                 }.buttonStyle(.borderedProminent)
-                Button("Requeue") { changeStatus(.toDo, for: task, toast: "Task #\(task.id) requeued") }
+                Button("Requeue") { changeStatus(.toDo, for: task, toast: "Task #\(task.seq) requeued") }
             case "done":
                 Button("Reopen…") { reviewTarget = ReviewTarget(pipeId: task.pipeId, task: task, members: members) }
             default:
@@ -1008,7 +1054,7 @@ struct BoardView: View {
 
     // MARK: - Actions
 
-    private func detach(_ member: PipeMember?, from pipeId: String) {
+    private func detach(_ member: PipeMember, from pipeId: String) {
         Task {
             do { try await model.detach(member, from: pipeId); showToast("Worker detached") }
             catch { actionError = error.localizedDescription }
@@ -1026,7 +1072,7 @@ struct BoardView: View {
         Task {
             do {
                 try await model.moveTask(task, to: pipeID, in: project)
-                showToast("Moved #\(task.id) to \(streamName)")
+                showToast("Moved #\(task.seq) to \(streamName)")
             } catch { actionError = error.localizedDescription }
         }
     }
@@ -1034,8 +1080,8 @@ struct BoardView: View {
     private func openEditor(_ task: PipeTask) {
         Task {
             do {
-                let body = try await model.service.taskBody(task.id, in: task.pipeId)
-                form = .editTask(task.pipeId, task, body)
+                let body = try await model.service.taskBody(task.id)
+                form = .editTask(task, body)
             } catch { actionError = error.localizedDescription }
         }
     }
@@ -1043,7 +1089,7 @@ struct BoardView: View {
     private func copyBrief(_ task: PipeTask) {
         Task {
             do {
-                let body = try await model.service.taskBody(task.id, in: task.pipeId)
+                let body = try await model.service.taskBody(task.id)
                 copy(body, label: "Brief copied")
             } catch { actionError = error.localizedDescription }
         }
@@ -1052,7 +1098,7 @@ struct BoardView: View {
     private func copyLatestReport(_ task: PipeTask) {
         Task {
             do {
-                let body = try await model.service.latestReport(task.id, in: task.pipeId)
+                let body = try await model.service.latestReport(task.id)
                 copy(body, label: "Latest report copied")
             } catch { actionError = error.localizedDescription }
         }
@@ -1066,12 +1112,12 @@ struct BoardView: View {
                         ForEach(members) { member in
                             Button(member.busy ? "\(member.label) (Busy)" : member.label) {
                                 changeStatus(status, for: task, agent: member.id,
-                                             toast: "Assigned #\(task.id) to \(member.sessionName)")
+                                             toast: "Assigned #\(task.seq) to \(member.sessionName)")
                             }.disabled(member.busy)
                         }
                     }.disabled(task.status == "running")
                 } else {
-                    let cannotStart = status == .inProgress && (pipe == nil || pipe?.attachedAt == nil || (pipe?.running ?? 0) > 0)
+                    let cannotStart = status == .inProgress && (pipe == nil || members.isEmpty || members.allSatisfy(\.busy))
                     Button(status.label) { changeStatus(status, for: task) }
                         .disabled(status.databaseValue == task.status || cannotStart)
                 }
@@ -1090,7 +1136,7 @@ struct BoardView: View {
     private func changeStatus(_ status: TaskStatus, for task: PipeTask, agent: String? = nil, toast: String? = nil) {
         Task {
             do {
-                try await model.setStatus(status, for: task, in: task.pipeId, agent: agent)
+                try await model.setStatus(status, for: task, agent: agent)
                 if let toast { showToast(toast) }
             } catch { actionError = error.localizedDescription }
         }
@@ -1102,7 +1148,7 @@ struct BoardView: View {
             do {
                 switch confirmation {
                 case .pipe(let pipe): try await model.deletePipe(pipe); showToast("Deleted stream \(pipe.name)")
-                case .task(let task): try await model.deleteTask(task, in: task.pipeId); showToast("Deleted task #\(task.id)")
+                case .task(let task): try await model.deleteTask(task); showToast("Deleted task #\(task.seq)")
                 case .clearDone(let pipe): try await model.clearDone(in: pipe); showToast("Cleared completed tasks")
                 }
             } catch { actionError = error.localizedDescription }

@@ -36,13 +36,13 @@ public enum WorkerVerdict: String, Codable, Equatable, Sendable {
 
 public struct WorkerThought: Identifiable, Equatable, Sendable {
     public let id: Int
-    public let taskId: Int?
+    public let taskId: String?
     public let kind: String
     public let summary: String
     public let createdAt: Date?
     public let createdAtRaw: String
 
-    public init(id: Int, taskId: Int?, kind: String, summary: String, createdAt: Date?, createdAtRaw: String = "") {
+    public init(id: Int, taskId: String?, kind: String, summary: String, createdAt: Date?, createdAtRaw: String = "") {
         self.id = id
         self.taskId = taskId
         self.kind = kind
@@ -74,7 +74,7 @@ public struct WorkerThought: Identifiable, Equatable, Sendable {
     public func toJSONObject() -> [String: Any] {
         [
             "id": id,
-            "task_id": taskId as Any,
+            "task_id": taskId ?? NSNull(),
             "kind": kind,
             "summary": summary,
             "created_at": createdAtRaw
@@ -87,7 +87,8 @@ public struct WorkerSummary: Equatable, Sendable {
     public let vendor: String
     public let sessionName: String
     public let sessionID: String
-    public let taskID: Int?
+    public let taskID: String?
+    public let taskSeq: Int?
     public let liveState: WorkerLiveState
     public let activeTool: String?
     public let lastActivityAt: String?
@@ -95,7 +96,7 @@ public struct WorkerSummary: Equatable, Sendable {
 
     public init(
         memberID: String, vendor: String, sessionName: String, sessionID: String,
-        taskID: Int?, liveState: WorkerLiveState, activeTool: String?,
+        taskID: String?, taskSeq: Int? = nil, liveState: WorkerLiveState, activeTool: String?,
         lastActivityAt: String?, verdict: WorkerVerdict
     ) {
         self.memberID = memberID
@@ -103,6 +104,7 @@ public struct WorkerSummary: Equatable, Sendable {
         self.sessionName = sessionName
         self.sessionID = sessionID
         self.taskID = taskID
+        self.taskSeq = taskSeq
         self.liveState = liveState
         self.activeTool = activeTool
         self.lastActivityAt = lastActivityAt
@@ -115,10 +117,11 @@ public struct WorkerSummary: Equatable, Sendable {
             "vendor": vendor,
             "session_name": sessionName,
             "session_id": sessionID,
-            "task_id": taskID as Any,
+            "task_id": taskID ?? NSNull(),
+            "task_seq": taskSeq ?? NSNull(),
             "live_state": liveState.rawValue,
-            "active_tool": activeTool as Any,
-            "last_activity_at": lastActivityAt as Any,
+            "active_tool": activeTool ?? NSNull(),
+            "last_activity_at": lastActivityAt ?? NSNull(),
             "verdict": verdict.rawValue
         ]
     }
@@ -126,11 +129,12 @@ public struct WorkerSummary: Equatable, Sendable {
 
 public struct WorkerTelemetrySnapshot: Equatable, Sendable {
     public let memberID: String
-    public let pipeID: String
+    public let streamID: String
     public let sessionID: String
     public let vendor: String
     public let sessionName: String
-    public let taskID: Int?
+    public let taskID: String?
+    public let taskSeq: Int?
     public let verdict: WorkerVerdict
     public let liveState: WorkerLiveState
     public let activeTool: String?
@@ -140,17 +144,18 @@ public struct WorkerTelemetrySnapshot: Equatable, Sendable {
     public let thoughts: [WorkerThought]
 
     public init(
-        memberID: String, pipeID: String, sessionID: String, vendor: String,
-        sessionName: String, taskID: Int?, verdict: WorkerVerdict, liveState: WorkerLiveState,
+        memberID: String, streamID: String, sessionID: String, vendor: String,
+        sessionName: String, taskID: String?, taskSeq: Int? = nil, verdict: WorkerVerdict, liveState: WorkerLiveState,
         activeTool: String?, lastActivityAt: String?, secondsSinceUpdate: Int?,
         latestCursor: Int, thoughts: [WorkerThought]
     ) {
         self.memberID = memberID
-        self.pipeID = pipeID
+        self.streamID = streamID
         self.sessionID = sessionID
         self.vendor = vendor
         self.sessionName = sessionName
         self.taskID = taskID
+        self.taskSeq = taskSeq
         self.verdict = verdict
         self.liveState = liveState
         self.activeTool = activeTool
@@ -163,16 +168,17 @@ public struct WorkerTelemetrySnapshot: Equatable, Sendable {
     public func toJSONObject(includeThoughts: Bool = true) -> [String: Any] {
         var obj: [String: Any] = [
             "member_id": memberID,
-            "pipe_id": pipeID,
+            "stream_id": streamID,
             "session_id": sessionID,
             "vendor": vendor,
             "session_name": sessionName,
-            "task_id": taskID as Any,
+            "task_id": taskID ?? NSNull(),
+            "task_seq": taskSeq ?? NSNull(),
             "verdict": verdict.rawValue,
             "live_state": liveState.rawValue,
-            "active_tool": activeTool as Any,
-            "last_activity_at": lastActivityAt as Any,
-            "seconds_since_update": secondsSinceUpdate as Any,
+            "active_tool": activeTool ?? NSNull(),
+            "last_activity_at": lastActivityAt ?? NSNull(),
+            "seconds_since_update": secondsSinceUpdate ?? NSNull(),
             "latest_cursor": latestCursor
         ]
         if includeThoughts {

@@ -139,18 +139,18 @@ public final class AIBoardMCPServer: @unchecked Sendable {
     private func handleSessionTool(action: String, arguments: [String: Any]) throws -> Any {
         switch action {
         case "bind":
-            let pipeID = try optString(arguments, "pipe")
-            let workerInv = try optString(arguments, "worker")
-            let project = try optString(arguments, "project")
-            let count = [pipeID, workerInv, project].compactMap { $0 }.count
-            guard count == 1 else {
-                throw BoardError(message: "provide exactly one of 'pipe', 'worker', or 'project'")
+            let target = try optString(arguments, "target")
+            let streamSel = try optString(arguments, "pipe")
+            let projectSel = try optString(arguments, "project")
+            let provided = [target, streamSel, projectSel].compactMap { $0 }
+            guard provided.count == 1 else {
+                throw BoardError(message: "provide exactly one of 'target', 'pipe', or 'project'")
             }
             let checkout = try optString(arguments, "checkout").map { AIBoardPaths.standardize($0) }
             return try pipeStore.bindAgent(
-                pipeSelector: pipeID,
-                workerInvitation: workerInv,
-                projectSelector: project,
+                target: target,
+                streamSelector: streamSel,
+                projectSelector: projectSel,
                 role: try optString(arguments, "role"),
                 checkout: checkout,
                 vendor: try optString(arguments, "vendor"),
@@ -162,48 +162,60 @@ public final class AIBoardMCPServer: @unchecked Sendable {
 
         case "status":
             let session = try optString(arguments, "session")
-            let project = try optString(arguments, "project")
-            let pipeSel = try optString(arguments, "pipe")
+            let projectSel = try optString(arguments, "project")
+            let streamSel = try optString(arguments, "pipe") ?? (try optString(arguments, "target"))
             let after = try optInt(arguments, "after", default: 0)
             let limit = try optInt(arguments, "limit", default: 25)
-            let includeTasks = try optBool(arguments, "include_tasks", default: pipeSel != nil)
+            let includeTasks = try optBool(arguments, "include_tasks", default: streamSel != nil)
 
             let db = try pipeStore.connect(initialize: false)
             if let session {
-                let scope = try pipeStore.readBinding(db, handle: session)
+                let scope = try pipeStore.readBinding(db, session: session)
                 let base = try pipeStore.agentStatus(db, scope: scope)
-                if pipeSel != nil || (includeTasks && !scope.isWorker && scope.pipe != nil) {
-                    let pipeID = try pipeStore.resolvePipe(db, scope: scope, selector: pipeSel)
-                    let page = try pipeStore.taskPage(db, project: scope.project, pipeID: pipeID, after: after, limit: limit, includeDrafts: !scope.isWorker)
+                if streamSel != nil || (includeTasks && !scope.isWorker && scope.streamID != nil) {
+                    let streamID = try pipeStore.resolveStreamForScope(db, scope: scope, selector: streamSel)
+                    let page = try pipeStore.taskPage(
+                        db, projectID: scope.projectID, streamID: streamID,
+                        after: after, limit: limit, includeDrafts: !scope.isWorker
+                    )
                     var out: [String: Any] = [
                         "status": base,
-                        "pipe_id": pipeID,
-                        "workers": try telemetry.pipeWorkerSummaries(db: db, pipeID: pipeID).map { $0.toJSONObject() }
+                        "project_id": scope.projectID,
+                        "stream_id": streamID,
+                        "workers": try telemetry.streamWorkerSummaries(db: db, streamID: streamID).map { $0.toJSONObject() }
                     ]
                     out["tasks"] = page["tasks"]
                     out["cursor"] = page["cursor"]
                     return out
                 }
                 if includeTasks && !scope.isWorker {
-                    let page = try pipeStore.taskPage(db, project: scope.project, pipeID: nil, after: after, limit: limit, includeDrafts: true)
-                    var out: [String: Any] = ["status": base, "project": scope.project]
+                    let page = try pipeStore.taskPage(
+                        db, projectID: scope.projectID, streamID: nil,
+                        after: after, limit: limit, includeDrafts: true
+                    )
+                    var out: [String: Any] = ["status": base, "project_id": scope.projectID, "project": scope.project]
                     out["tasks"] = page["tasks"]
                     out["cursor"] = page["cursor"]
                     return out
                 }
                 return ["status": base]
             }
-            let view = try pipeStore.overviewJSON(project: project, selectedPipe: pipeSel)
-            var out: [String: Any] = ["pipes": view["pipes"] ?? []]
-            if let pipeSel, includeTasks {
-                let page = try pipeStore.taskPage(db, project: project, pipeID: pipeSel, after: after, limit: limit, includeDrafts: true)
-                out["pipe_id"] = pipeSel
-                out["workers"] = try telemetry.pipeWorkerSummaries(db: db, pipeID: pipeSel).map { $0.toJSONObject() }
+            let view = try pipeStore.overviewJSON(project: projectSel, selectedStream: streamSel)
+            var out: [String: Any] = [
+                "projects": view["projects"] ?? [],
+                "streams": view["streams"] ?? []
+            ]
+            let projRow = try projectSel.flatMap { try pipeStore.findProject(db, selector: $0) }
+            if let streamSel, let st = try pipeStore.findStream(db, selector: streamSel, projectID: projRow?.id), includeTasks {
+                let page = try pipeStore.taskPage(db, projectID: st.projectID, streamID: st.id, after: after, limit: limit, includeDrafts: true)
+                out["stream_id"] = st.id
+                out["workers"] = try telemetry.streamWorkerSummaries(db: db, streamID: st.id).map { $0.toJSONObject() }
                 out["tasks"] = page["tasks"]
                 out["cursor"] = page["cursor"]
-            } else if let project, includeTasks {
-                let page = try pipeStore.taskPage(db, project: project, pipeID: nil, after: after, limit: limit, includeDrafts: true)
-                out["project"] = project
+            } else if let projRow, includeTasks {
+                let page = try pipeStore.taskPage(db, projectID: projRow.id, streamID: nil, after: after, limit: limit, includeDrafts: true)
+                out["project_id"] = projRow.id
+                out["project"] = projRow.hopKey
                 out["tasks"] = page["tasks"]
                 out["cursor"] = page["cursor"]
             }
@@ -214,12 +226,18 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             let wait = try optDouble(arguments, "wait", default: 0)
             let checkout = try optString(arguments, "checkout")
             let db = try pipeStore.connect(initialize: false)
-            let scope = try pipeStore.readBinding(db, handle: session)
+            let scope = try pipeStore.readBinding(db, session: session)
             let targetDir = checkout.map { AIBoardPaths.standardize($0) } ?? scope.checkout.map { URL(fileURLWithPath: $0) }
-            let worker = try pipeStore.validateWorkerBinding(db, scope: scope, currentDirectory: targetDir)
+            let memberID = try pipeStore.validateWorkerBinding(db, scope: scope, currentDirectory: targetDir)
             do {
-                if let task = try pipeStore.claim(worker: worker, wait: wait) {
-                    return ["receipt": task.receipt, "title": task.title, "body": task.body]
+                if let task = try pipeStore.claim(memberID: memberID, wait: wait) {
+                    return [
+                        "id": task.id,
+                        "seq": task.seq,
+                        "receipt": task.receipt,
+                        "title": task.title,
+                        "body": task.body
+                    ]
                 }
                 return ["state": "idle"]
             } catch let err as BoardError where err.isRunningTaskConflict {
@@ -230,32 +248,38 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             let session = try reqString(arguments, "session")
             let checkout = try optString(arguments, "checkout")
             let db = try pipeStore.connect(initialize: false)
-            let scope = try pipeStore.readBinding(db, handle: session)
+            let scope = try pipeStore.readBinding(db, session: session)
             let targetDir = checkout.map { AIBoardPaths.standardize($0) } ?? scope.checkout.map { URL(fileURLWithPath: $0) }
-            let worker = try pipeStore.validateWorkerBinding(db, scope: scope, currentDirectory: targetDir)
-            if let task = try pipeStore.currentTask(worker: worker) {
-                return ["receipt": task.receipt, "title": task.title, "body": task.body]
+            let memberID = try pipeStore.validateWorkerBinding(db, scope: scope, currentDirectory: targetDir)
+            if let task = try pipeStore.currentTask(memberID: memberID) {
+                return [
+                    "id": task.id,
+                    "seq": task.seq,
+                    "receipt": task.receipt,
+                    "title": task.title,
+                    "body": task.body
+                ]
             }
             return ["state": "idle"]
 
         case "create_stream":
             let name = try reqString(arguments, "pipe")
             let session = try optString(arguments, "session")
-            let projectArg = try optString(arguments, "project")
+            let projectArg = try optString(arguments, "project") ?? (try optString(arguments, "target"))
             let targetProject: String
             if let session {
                 let db = try pipeStore.connect(initialize: false)
-                let scope = try pipeStore.readBinding(db, handle: session)
-                if scope.isWorker || scope.pipe != nil {
+                let scope = try pipeStore.readBinding(db, session: session)
+                if scope.isWorker || scope.streamID != nil {
                     throw BoardError(message: "create_stream requires a project-scoped orchestrator binding")
                 }
-                targetProject = scope.project
+                targetProject = scope.projectID
             } else if let projectArg {
                 targetProject = projectArg
             } else {
                 throw BoardError(message: "provide 'project' or a project orchestrator 'session'")
             }
-            return try pipeStore.createPipe(project: targetProject, name: name)
+            return try pipeStore.createStream(project: targetProject, name: name, hopBinary: hopBinary)
 
         default:
             throw BoardError(message: "unsupported board_session action '\(action)'")
@@ -275,15 +299,18 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             let forReview = try optBool(arguments, "for_review", default: false)
             let checkout = try optString(arguments, "checkout")
             let db = try pipeStore.connect(initialize: false)
-            let scope = try pipeStore.readBinding(db, handle: session)
+            let scope = try pipeStore.readBinding(db, session: session)
             let targetDir = checkout.map { AIBoardPaths.standardize($0) } ?? scope.checkout.map { URL(fileURLWithPath: $0) }
-            let worker = try pipeStore.validateWorkerBinding(db, scope: scope, currentDirectory: targetDir)
-            return try pipeStore.report(worker: worker, taskID: receipt.taskID, attempt: receipt.attempt, kind: kind, body: body, forReview: forReview)
+            let memberID = try pipeStore.validateWorkerBinding(db, scope: scope, currentDirectory: targetDir)
+            return try pipeStore.report(
+                memberID: memberID, taskRef: receipt.taskRef, attempt: receipt.attempt,
+                kind: kind, body: body, forReview: forReview
+            )
 
         case "assign":
             let session = try optString(arguments, "session")
-            let rawPipe = try optString(arguments, "pipe")
-            let pipeSel = (rawPipe?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? nil : rawPipe
+            let rawStream = try optString(arguments, "pipe")
+            let streamSel = (rawStream?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? nil : rawStream
             let projectArg = try optString(arguments, "project")
             let title = try reqString(arguments, "title")
             let draft = try optBool(arguments, "draft", default: false)
@@ -293,127 +320,142 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             }
             let requestKey = try optString(arguments, "request")
             let scope: AgentBindingScope?
-            let resolvedPipeID: String?
+            let resolvedStreamID: String?
             if let session {
                 let db = try pipeStore.connect(initialize: false)
-                let bound = try pipeStore.readBinding(db, handle: session)
+                let bound = try pipeStore.readBinding(db, session: session)
                 if bound.isWorker { throw BoardError(message: "assign requires an orchestrator binding") }
                 scope = bound
-                if let pipeSel {
-                    resolvedPipeID = try pipeStore.resolvePipe(db, scope: bound, selector: pipeSel)
-                } else if let boundPipe = bound.pipe {
-                    resolvedPipeID = boundPipe
+                if let streamSel {
+                    resolvedStreamID = try pipeStore.resolveStreamForScope(db, scope: bound, selector: streamSel)
+                } else if let boundStream = bound.streamID {
+                    resolvedStreamID = boundStream
                 } else {
-                    resolvedPipeID = nil
+                    resolvedStreamID = nil
                 }
             } else {
                 scope = nil
-                resolvedPipeID = pipeSel
+                resolvedStreamID = streamSel
             }
-            let targetProject = scope?.project ?? projectArg
-            if resolvedPipeID == nil && targetProject == nil {
+            let targetProject = scope?.projectID ?? projectArg
+            if resolvedStreamID == nil && targetProject == nil {
                 throw BoardError(message: "provide 'pipe', 'project', or an orchestrator 'session'")
             }
-            let author = scope?.author ?? session.map { SessionIdentity(vendor: "Unknown vendor", sessionName: "Unnamed session", sessionID: $0).label } ?? "MCP"
+            let author = scope?.author ?? session.map { SessionIdentity(vendor: "Agent", sessionName: "Session", sessionID: $0).label } ?? "MCP"
             return try pipeStore.createTask(
-                project: targetProject, pipeID: resolvedPipeID,
-                title: title, body: body, request: requestKey, draft: draft, author: author
+                project: targetProject, streamID: resolvedStreamID,
+                title: title, body: body, request: requestKey, draft: draft, author: author, hopBinary: hopBinary
             )
 
         case "move":
-            let taskID = try optInt(arguments, "task", default: 0)
-            guard taskID >= 1 else { throw BoardError(message: "parameter 'task' must be a positive integer") }
+            let taskRef = try reqTaskRef(arguments, "task")
             let session = try optString(arguments, "session")
             let projectArg = try optString(arguments, "project")
-            let rawPipe = try optString(arguments, "pipe")
-            let pipeSel = (rawPipe?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? nil : rawPipe
+            let rawStream = try optString(arguments, "pipe")
+            let streamSel = (rawStream?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? nil : rawStream
             let db = try pipeStore.connect(initialize: false)
-            let scope = try session.map { try pipeStore.readBinding(db, handle: $0) }
-            if let scope {
-                if scope.isWorker || scope.pipe != nil {
-                    throw BoardError(message: "move requires a project-scoped orchestrator binding")
-                }
+            let scope = try session.map { try pipeStore.readBinding(db, session: $0) }
+            if let scope, scope.isWorker || scope.streamID != nil {
+                throw BoardError(message: "move requires a project-scoped orchestrator binding")
             }
-            let targetPipeID: String?
-            if let pipeSel {
+            let expectedProjectID: String?
+            if let scope {
+                expectedProjectID = scope.projectID
+            } else if let projectArg {
+                expectedProjectID = try pipeStore.findProject(db, selector: projectArg)?.id ?? projectArg
+            } else {
+                expectedProjectID = nil
+            }
+            let targetStreamID: String?
+            if let streamSel {
                 if let scope {
-                    targetPipeID = try pipeStore.resolvePipe(db, scope: scope, selector: pipeSel)
-                } else if let projectArg {
-                    targetPipeID = try db.scalarText(
-                        "SELECT id FROM pipes WHERE project=? AND (id=? OR name=?) ORDER BY id=? DESC LIMIT 1",
-                        [.text(projectArg), .text(pipeSel), .text(pipeSel), .text(pipeSel)]
-                    ) ?? pipeSel
+                    targetStreamID = try pipeStore.resolveStreamForScope(db, scope: scope, selector: streamSel)
                 } else {
-                    targetPipeID = pipeSel
+                    targetStreamID = try pipeStore.findStream(db, selector: streamSel, projectID: expectedProjectID)?.id ?? streamSel
                 }
             } else {
-                targetPipeID = nil
+                targetStreamID = nil
             }
-            return try pipeStore.moveTask(taskID: taskID, toPipeID: targetPipeID, expectedProject: scope?.project ?? projectArg)
+            return try pipeStore.moveTask(taskRef: taskRef, toStreamSelector: targetStreamID, expectedProjectID: expectedProjectID)
 
         case "edit", "set_readiness", "request_changes", "set_status", "delete":
-            let rawPipe = try optString(arguments, "pipe")
-            let pipeSel = (rawPipe?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? nil : rawPipe
+            let rawStream = try optString(arguments, "pipe")
+            let streamSel = (rawStream?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? nil : rawStream
             let projectArg = try optString(arguments, "project")
-            let taskID = try optInt(arguments, "task", default: 0)
-            guard taskID >= 1 else { throw BoardError(message: "parameter 'task' must be a positive integer") }
+            let taskRef = try reqTaskRef(arguments, "task")
             let session = try optString(arguments, "session")
             let db = try pipeStore.connect(initialize: false)
-            let scope = try session.map { try pipeStore.readBinding(db, handle: $0) }
+            let scope = try session.map { try pipeStore.readBinding(db, session: $0) }
             if scope?.isWorker == true {
                 throw BoardError(message: "\(action) requires an orchestrator binding")
             }
-            let pipeID: String?
+            let projectID: String?
+            let streamID: String?
             if let scope {
-                if let pipeSel {
-                    pipeID = try pipeStore.resolvePipe(db, scope: scope, selector: pipeSel)
+                projectID = scope.projectID
+                if let streamSel {
+                    streamID = try pipeStore.resolveStreamForScope(db, scope: scope, selector: streamSel)
                 } else {
-                    pipeID = scope.pipe
+                    streamID = scope.streamID
                 }
             } else {
-                pipeID = pipeSel
+                let resolvedProj = try projectArg.flatMap { try pipeStore.findProject(db, selector: $0) }
+                projectID = resolvedProj?.id
+                if let streamSel {
+                    streamID = try pipeStore.findStream(db, selector: streamSel, projectID: projectID)?.id ?? streamSel
+                } else {
+                    streamID = nil
+                }
             }
-            let targetProject = scope?.project ?? projectArg
             switch action {
             case "edit":
                 let title = try reqString(arguments, "title")
                 let body = (arguments["body"] as? String) ?? ""
-                return try pipeStore.editTask(pipeID: pipeID, taskID: taskID, title: title, body: body, project: targetProject)
+                return try pipeStore.editTask(taskRef: taskRef, title: title, body: body, projectID: projectID, streamID: streamID)
             case "set_readiness":
                 guard arguments["ready"] != nil && !(arguments["ready"] is NSNull) else {
                     throw BoardError(message: "parameter 'ready' (boolean) is required for set_readiness")
                 }
                 let ready = try optBool(arguments, "ready", default: false)
-                return try pipeStore.setReadiness(pipeID: pipeID, taskID: taskID, ready: ready, project: targetProject)
+                return try pipeStore.setReadiness(taskRef: taskRef, ready: ready, projectID: projectID, streamID: streamID)
             case "request_changes":
                 let feedback = try reqString(arguments, "body")
-                return try pipeStore.requestChanges(pipeID: pipeID, taskID: taskID, feedback: feedback, memberID: try optString(arguments, "agent"), project: targetProject)
+                return try pipeStore.requestChanges(
+                    taskRef: taskRef, feedback: feedback, memberID: try optString(arguments, "agent"),
+                    projectID: projectID, streamID: streamID
+                )
             case "set_status":
                 let rawStatus = try reqString(arguments, "status")
                 guard let status = TaskStatus(rawValue: rawStatus) else {
                     throw BoardError(message: "invalid status '\(rawStatus)'")
                 }
-                return try pipeStore.setStatus(pipeID: pipeID, taskID: taskID, status: status.databaseValue, memberID: try optString(arguments, "agent"), project: targetProject)
+                return try pipeStore.setStatus(
+                    taskRef: taskRef, status: status.databaseValue, memberID: try optString(arguments, "agent"),
+                    projectID: projectID, streamID: streamID
+                )
             case "delete":
-                return try pipeStore.deleteTask(pipeID: pipeID, taskID: taskID, project: targetProject)
+                return try pipeStore.deleteTask(taskRef: taskRef, projectID: projectID, streamID: streamID)
             default:
                 throw BoardError(message: "unsupported action '\(action)'")
             }
 
         case "reports":
             let session = try optString(arguments, "session")
-            let pipeSel = try optString(arguments, "pipe")
+            let streamSel = try optString(arguments, "pipe")
             let after = try optInt(arguments, "after", default: 0)
             let limit = try optInt(arguments, "limit", default: 25)
             let wait = try optDouble(arguments, "wait", default: 0)
             let db = try pipeStore.connect(initialize: false)
-            let scope = try session.map { try pipeStore.readBinding(db, handle: $0) }
-            let pipeID = try scope.map { try pipeStore.resolvePipe(db, scope: $0, selector: pipeSel) } ?? pipeSel
-            guard let pipeID else { throw BoardError(message: "provide a pipe ID") }
-            let res = try pipeStore.reports(pipeID: pipeID, after: after, limit: limit, wait: wait)
-            let workers = try telemetry.pipeWorkerSummaries(db: db, pipeID: pipeID).map { $0.toJSONObject() }
+            let scope = try session.map { try pipeStore.readBinding(db, session: $0) }
+            let streamID = try scope.map { try pipeStore.resolveStreamForScope(db, scope: $0, selector: streamSel) } ?? streamSel
+            guard let streamID else { throw BoardError(message: "provide a stream UUID") }
+            let res = try pipeStore.reports(streamID: streamID, after: after, limit: limit, wait: wait)
+            let workers = try telemetry.streamWorkerSummaries(db: db, streamID: streamID).map { $0.toJSONObject() }
             let reps = res.reports.map {
-                ["id": $0.id, "task_id": $0.taskId, "title": $0.title, "attempt": $0.attempt, "kind": $0.kind, "body": $0.body, "at": $0.atRaw] as [String: Any]
+                [
+                    "id": $0.id, "cursor": $0.cursor, "task_id": $0.taskId, "seq": $0.taskSeq,
+                    "title": $0.title, "attempt": $0.attempt, "kind": $0.kind, "body": $0.body, "at": $0.atRaw
+                ] as [String: Any]
             }
             return ["reports": reps, "cursor": res.cursor, "workers": workers]
 
@@ -425,24 +467,24 @@ public final class AIBoardMCPServer: @unchecked Sendable {
     private func handleWorkerTool(action: String, arguments: [String: Any]) throws -> Any {
         let session = try optString(arguments, "session")
         let db = try pipeStore.connect(initialize: false)
-        let scope = try session.map { try pipeStore.readBinding(db, handle: $0) }
+        let scope = try session.map { try pipeStore.readBinding(db, session: $0) }
         switch action {
         case "status":
             let target = try optString(arguments, "target")
-            let pipeSel = try optString(arguments, "pipe")
+            let streamSel = try optString(arguments, "pipe")
             if let target {
                 let snap = try telemetry.peek(db: db, target: target, after: 0, limit: 1, scope: scope)
                 return snap.toJSONObject(includeThoughts: false)
             }
-            let pipeID = try scope.map { try pipeStore.resolvePipe(db, scope: $0, selector: pipeSel) } ?? pipeSel
-            guard let pipeID else { throw BoardError(message: "provide 'target' or 'pipe'") }
-            let summaries = try telemetry.pipeWorkerSummaries(db: db, pipeID: pipeID)
+            let streamID = try scope.map { try pipeStore.resolveStreamForScope(db, scope: $0, selector: streamSel) } ?? streamSel
+            guard let streamID else { throw BoardError(message: "provide 'target' or 'pipe'") }
+            let summaries = try telemetry.streamWorkerSummaries(db: db, streamID: streamID)
             var refreshed: [[String: Any]] = []
             for s in summaries {
                 let snap = try telemetry.peek(db: db, target: s.memberID, after: 0, limit: 1, scope: scope)
                 refreshed.append(snap.toJSONObject(includeThoughts: false))
             }
-            return ["pipe_id": pipeID, "workers": refreshed]
+            return ["stream_id": streamID, "workers": refreshed]
 
         case "thoughts":
             let target = try reqString(arguments, "target")
@@ -471,7 +513,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             }
             if showAll && zoom != "focus" { throw BoardError(message: "'all' is only valid for zoom='focus'") }
             let rendered = try tacticalStore.render(zoom: zoom, project: project, itemID: itemID, showAll: showAll)
-            var out: [String: Any] = ["zoom": zoom, "project": project as Any, "id": itemID as Any, "text": rendered]
+            var out: [String: Any] = ["zoom": zoom, "project": project ?? NSNull(), "id": itemID ?? NSNull(), "text": rendered]
             if zoom == "item", let itemID {
                 let db = try tacticalStore.connect()
                 out["item"] = try tacticalStore.getItem(db, id: itemID).toJSONObject()
@@ -538,6 +580,24 @@ public final class AIBoardMCPServer: @unchecked Sendable {
         return v
     }
 
+    /// Accepts either a UUIDv7 string, `"#3"` / `"3"`, or a JSON integer `3`.
+    private func reqTaskRef(_ args: [String: Any], _ key: String) throws -> String {
+        guard let raw = args[key], !(raw is NSNull) else {
+            throw BoardError(message: "parameter '\(key)' must be a task UUID or #number")
+        }
+        if let s = raw as? String {
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw BoardError(message: "parameter '\(key)' must be a task UUID or #number")
+            }
+            return trimmed
+        }
+        if let num = raw as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID(), let intVal = raw as? Int, intVal > 0 {
+            return String(intVal)
+        }
+        throw BoardError(message: "parameter '\(key)' must be a task UUID or #number")
+    }
+
     private func optString(_ args: [String: Any], _ key: String) throws -> String? {
         guard let raw = args[key], !(raw is NSNull) else { return nil }
         guard let v = raw as? String else { throw BoardError(message: "parameter '\(key)' must be a string") }
@@ -598,7 +658,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
         return text
     }
 
-    // MARK: - Compact Tool Schema Catalog (4 Action-Dispatched Tools, <= 4,000 bytes)
+    // MARK: - Compact Tool Schema Catalog (4 Action-Dispatched Tools, <= 3,600 compact bytes)
 
     private static let toolSchemasByName: [String: Set<String>] = {
         var map: [String: Set<String>] = [:]
@@ -622,10 +682,10 @@ public final class AIBoardMCPServer: @unchecked Sendable {
         return [
             tool(
                 name: "board_session",
-                description: "Pipe sessions (bind, status, take, resume, create_stream).",
+                description: "Board sessions (bind UUID, status, take, resume, create_stream).",
                 properties: [
                     "action": ["type": "string", "enum": ["bind", "status", "take", "resume", "create_stream"]],
-                    "session": s, "pipe": s, "worker": s, "project": s,
+                    "session": s, "target": s, "pipe": s, "project": s,
                     "role": ["type": "string", "enum": ["worker", "orchestrator"]],
                     "vendor": s, "session_name": s, "session_id": s, "checkout": s, "journal": s,
                     "include_tasks": b, "after": i, "limit": i, "wait": n
@@ -638,7 +698,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
                 description: "Project/stream tasks & reports.",
                 properties: [
                     "action": ["type": "string", "enum": ["assign", "move", "edit", "set_readiness", "request_changes", "set_status", "delete", "report", "reports"]],
-                    "session": s, "project": s, "pipe": s, "task": i,
+                    "session": s, "project": s, "pipe": s, "task": s,
                     "title": s, "body": s, "request": s, "agent": s, "receipt": s, "checkout": s,
                     "draft": b, "ready": b, "for_review": b,
                     "status": ["type": "string", "enum": TaskStatus.allCases.map(\.rawValue)],
@@ -650,7 +710,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             ),
             tool(
                 name: "board_worker",
-                description: "Live worker status & sanitized thoughts (no raw stdout).",
+                description: "Live worker status & thoughts (no raw stdout).",
                 properties: [
                     "action": ["type": "string", "enum": ["status", "thoughts"]],
                     "target": s, "pipe": s, "session": s, "after": i, "limit": i
@@ -660,7 +720,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             ),
             tool(
                 name: "board_tactical",
-                description: "Tactical board.db (overview, add, set, done, archive).",
+                description: "Tactical board (overview, add, set, done, archive).",
                 properties: [
                     "action": ["type": "string", "enum": ["overview", "add", "set", "done", "archive"]],
                     "zoom": ["type": "string", "enum": ["focus", "features", "business", "item"]],

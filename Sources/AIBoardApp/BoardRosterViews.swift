@@ -8,17 +8,17 @@ struct AgentRosterView: View {
     let members: [PipeMember]
     @Binding var isExpanded: Bool
     let statusColor: (String) -> Color
-    let onFocusTask: (Int) -> Void
+    let onFocusTask: (String) -> Void
     let onSelectStream: ((String) -> Void)?
-    let onDetachWorker: (PipeMember?, String) -> Void
+    let onDetachWorker: (PipeMember, String) -> Void
     let onDetachOrchestrator: (PipeOrchestrator) -> Void
 
     @State private var expandedThoughts: Set<String> = []
 
     var body: some View {
-        let workerCount = members.isEmpty ? (pipe?.attachedAt != nil ? 1 : 0) : members.count
-        let activeCount = members.isEmpty ? ((pipe?.running ?? 0) > 0 ? 1 : 0) : members.filter(\.isLiveActive).count
-        let waitingCount = members.isEmpty ? ((pipe?.waiting ?? false) ? 1 : 0) : members.filter(\.waiting).count
+        let workerCount = members.count
+        let activeCount = members.filter(\.isLiveActive).count
+        let waitingCount = members.filter(\.waiting).count
         let rosterTitle = summaryTitle(orchestrators: orchestrators.count, workers: workerCount,
                                        active: activeCount, waiting: waitingCount)
 
@@ -26,8 +26,8 @@ struct AgentRosterView: View {
             if orchestrators.isEmpty && workerCount == 0 {
                 HStack(spacing: 6) {
                     Text(pipe == nil
-                         ? "No orchestrators or workers connected to this project yet. Copy Project ID to attach a project orchestrator, or open a stream to attach workers."
-                         : "No orchestrators or workers connected yet. Copy Pipe ID or Project ID to attach.")
+                         ? "No orchestrators or workers connected to this project yet. Copy or drag the Project ID to attach a project orchestrator, or open a stream to attach workers."
+                         : "No orchestrators or workers connected yet. Copy or drag the Stream ID to attach.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -50,12 +50,8 @@ struct AgentRosterView: View {
                             Text("Workers (\(workerCount))")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                            if members.isEmpty, let pipe {
-                                legacyWorkerRow(pipe)
-                            } else {
-                                ForEach(members) { member in
-                                    workerRow(member)
-                                }
+                            ForEach(members) { member in
+                                workerRow(member)
                             }
                         }
                     }
@@ -104,24 +100,6 @@ struct AgentRosterView: View {
         }
         .font(.callout)
         .controlSize(.small)
-    }
-
-    private func legacyWorkerRow(_ pipe: ProjectPipe) -> some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(pipe.running > 0 ? Color.blue : (pipe.waiting ? Color.green : Color.secondary.opacity(0.5)))
-                .frame(width: 7, height: 7)
-            Text("Classic worker").fontWeight(.medium)
-            Text(pipe.running > 0 ? "Working" : (pipe.waiting ? "Waiting for work" : "Idle"))
-                .font(.caption).foregroundStyle(.secondary)
-            Spacer()
-            Button("Detach") { onDetachWorker(nil, pipe.id) }
-                .disabled(pipe.running > 0)
-                .help(pipe.running > 0 ? "Resolve the in-progress task before detaching" : "Detach this worker from the stream")
-        }
-        .font(.callout)
-        .controlSize(.small)
-        .padding(.top, 5)
     }
 
     private func liveBadgeColor(for member: PipeMember) -> Color {
@@ -221,7 +199,7 @@ struct AgentRosterView: View {
                                 Image(systemName: "arrow.turn.down.right")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
-                                Text("#\(assigned.id)")
+                                Text("#\(assigned.seq)")
                                     .font(.caption.monospacedDigit().weight(.semibold))
                                     .foregroundStyle(accent)
                                 Text(assigned.title)

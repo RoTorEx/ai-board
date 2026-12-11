@@ -68,7 +68,7 @@ final class BoardNotifier {
         for item in newlyArrived.prefix(3) {
             let content = UNMutableNotificationContent()
             content.title = item.status == "blocked" ? "Task Blocked · \(item.pipeName)" : "Ready for Review · \(item.pipeName)"
-            content.body = "#\(item.id) \(item.title)"
+            content.body = "#\(item.seq) \(item.title)"
             content.sound = .default
             let request = UNNotificationRequest(identifier: "aiboard-\(item.id)-\(item.status)",
                                                 content: content, trigger: nil)
@@ -77,7 +77,7 @@ final class BoardNotifier {
     }
 }
 
-/// Serialized in-process actor wrapping `PipeStore` directly (zero Python, zero subprocess writes).
+/// Serialized in-process actor wrapping `PipeStore` directly (pure Swift 6, zero subprocess writes).
 actor BoardService {
     static let briefTemplate = """
     ## Goal
@@ -108,7 +108,7 @@ actor BoardService {
     }
 
     private func makeStore() -> PipeStore {
-        PipeStore(paths: AIBoardPaths(tasksDBOverride: URL(fileURLWithPath: dbPath)))
+        PipeStore(paths: AIBoardPaths(boardDBOverride: URL(fileURLWithPath: dbPath)))
     }
 
     func selectDatabase(_ path: String) {
@@ -123,6 +123,13 @@ actor BoardService {
 
     func projects() -> ProjectCatalog {
         makeStore().projects()
+    }
+
+    /// Registers a Hop project in `projects` (if absent) and returns its persistent UUIDv7 primary key.
+    func ensureProject(_ project: Project) throws -> String {
+        let row = try makeStore().ensureProject(hopKey: project.hopKey, name: project.name, scope: project.scope)
+        lastVersion = nil
+        return row.id
     }
 
     func discoverDatabases(projects: [Project], savedCustom: [String]) -> [DiscoveredDatabase] {
@@ -173,77 +180,80 @@ actor BoardService {
         return snap
     }
 
-    func taskBody(_ id: Int, in pipeID: String? = nil) throws -> String {
+    func taskBody(_ id: String) throws -> String {
         guard let conn = try openReader() else {
             throw BoardError(message: "The board database has not been initialized yet.")
         }
-        return try makeStore().taskBody(conn, id: id, in: pipeID)
+        return try makeStore().taskBody(conn, id: id)
     }
 
-    func latestReport(_ id: Int, in pipeID: String? = nil) throws -> String {
+    func latestReport(_ id: String) throws -> String {
         guard let conn = try openReader() else {
             throw BoardError(message: "The board database has not been initialized yet.")
         }
-        return try makeStore().latestReport(conn, id: id, in: pipeID)
+        return try makeStore().latestReport(conn, id: id)
     }
 
-    func createPipe(name: String, in projectID: String) throws -> String {
-        let res = try makeStore().createPipe(project: projectID, name: name)
+    func createStream(name: String, in project: Project) throws -> String {
+        let res = try makeStore().createStream(project: project.uuid ?? project.hopKey, name: name)
         lastVersion = nil
         return (res["id"] as? String) ?? ""
     }
 
-    func renamePipe(_ pipeID: String, to name: String) throws {
-        _ = try makeStore().renamePipe(pipeID: pipeID, to: name)
+    func renameStream(_ streamID: String, to name: String) throws {
+        _ = try makeStore().renameStream(streamID: streamID, to: name)
         lastVersion = nil
     }
 
-    func deletePipe(_ pipeID: String) throws {
-        _ = try makeStore().deletePipe(pipeID: pipeID)
+    func deleteStream(_ streamID: String) throws {
+        _ = try makeStore().deleteStream(streamID: streamID)
         lastVersion = nil
     }
 
-    func clearDone(in pipeID: String) throws {
-        _ = try makeStore().clearDone(pipeID: pipeID)
+    func clearDone(in streamID: String) throws {
+        _ = try makeStore().clearDone(streamID: streamID)
         lastVersion = nil
     }
 
-    func addTask(title: String, body: String, ready: Bool, projectID: String, pipeID: String?) throws {
-        _ = try makeStore().createTask(project: projectID, pipeID: pipeID, title: title, body: body, draft: !ready, author: "User")
+    func addTask(title: String, body: String, ready: Bool, project: Project, streamID: String?) throws {
+        _ = try makeStore().createTask(
+            project: project.uuid ?? project.hopKey,
+            streamID: streamID,
+            title: title,
+            body: body,
+            draft: !ready,
+            author: "User"
+        )
         lastVersion = nil
     }
 
-    func moveTask(_ taskID: Int, to pipeID: String?, projectID: String) throws {
-        _ = try makeStore().moveTask(taskID: taskID, toPipeID: pipeID, expectedProject: projectID)
+    func moveTask(_ taskID: String, to streamID: String?, expectedProjectID: String?) throws {
+        _ = try makeStore().moveTask(taskRef: taskID, toStreamSelector: streamID, expectedProjectID: expectedProjectID)
         lastVersion = nil
     }
 
-    func editTask(_ taskID: Int, title: String, body: String, in pipeID: String?) throws {
-        _ = try makeStore().editTask(pipeID: pipeID, taskID: taskID, title: title, body: body)
+    func editTask(_ taskID: String, title: String, body: String) throws {
+        _ = try makeStore().editTask(taskRef: taskID, title: title, body: body)
         lastVersion = nil
     }
 
-    func requestChanges(_ taskID: Int, feedback: String, in pipeID: String?, agent: String?) throws {
-        _ = try makeStore().requestChanges(pipeID: pipeID, taskID: taskID, feedback: feedback, memberID: agent)
+    func requestChanges(_ taskID: String, feedback: String, agent: String?) throws {
+        _ = try makeStore().requestChanges(taskRef: taskID, feedback: feedback, memberID: agent)
         lastVersion = nil
     }
 
-    func deleteTask(_ taskID: Int, in pipeID: String?) throws {
-        _ = try makeStore().deleteTask(pipeID: pipeID, taskID: taskID)
+    func deleteTask(_ taskID: String) throws {
+        _ = try makeStore().deleteTask(taskRef: taskID)
         lastVersion = nil
     }
 
-    func setStatus(_ status: TaskStatus, for taskID: Int, in pipeID: String?, agent: String?) throws {
-        _ = try makeStore().setStatus(pipeID: pipeID, taskID: taskID, status: status.databaseValue, memberID: agent)
+    func setStatus(_ status: TaskStatus, for taskID: String, agent: String?) throws {
+        _ = try makeStore().setStatus(taskRef: taskID, status: status.databaseValue, memberID: agent)
         lastVersion = nil
     }
 
-    func detachWorker(_ member: PipeMember?, from pipeID: String) throws {
-        if let member {
-            _ = try makeStore().detachMember(pipeID: pipeID, memberID: member.id)
-        } else {
-            _ = try makeStore().replaceWorker(pipeID: pipeID)
-        }
+    func detachWorker(_ member: PipeMember, from streamID: String) throws {
+        _ = try makeStore().detachMember(streamID: streamID, memberID: member.id)
         lastVersion = nil
     }
 
@@ -252,22 +262,22 @@ actor BoardService {
         lastVersion = nil
     }
 
-    nonisolated func nudgePrompt(pipeName: String, task: PipeTask? = nil, member: PipeMember? = nil) -> String {
+    nonisolated func nudgePrompt(streamName: String, task: PipeTask? = nil, member: PipeMember? = nil) -> String {
         let q = { (s: String) in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         if let task {
             switch task.status {
             case "running":
-                return "Check AI Board pipe \(q(pipeName)): task #\(task.id) (\(task.title)) is assigned to you. Run 'resume' and continue."
+                return "Check AI Board stream \(q(streamName)): task #\(task.seq) (\(task.title)) is assigned to you. Run 'resume' and continue."
             case "queued":
-                return "Check AI Board pipe \(q(pipeName)): task #\(task.id) (\(task.title)) is ready in To Do. Run 'take' and work on it."
+                return "Check AI Board stream \(q(streamName)): task #\(task.seq) (\(task.title)) is ready in To Do. Run 'take' and work on it."
             default:
-                return "Check AI Board pipe \(q(pipeName)) for task #\(task.id) (\(task.title))."
+                return "Check AI Board stream \(q(streamName)) for task #\(task.seq) (\(task.title))."
             }
         }
-        if let member, let taskId = member.currentTaskId {
-            return "Check AI Board pipe \(q(pipeName)): resume task #\(taskId) in your session \(q(member.sessionName))."
+        if let member, let seq = member.currentTaskSeq {
+            return "Check AI Board stream \(q(streamName)): resume task #\(seq) in your session \(q(member.sessionName))."
         }
-        return "Check AI Board pipe \(q(pipeName)): run 'take --wait 60' (or 'resume' if assigned) and pick up the next task."
+        return "Check AI Board stream \(q(streamName)): run 'take --wait 60' (or 'resume' if assigned) and pick up the next task."
     }
 }
 
@@ -284,13 +294,14 @@ final class BoardModel: ObservableObject {
     @Published private(set) var cliStatus: CLIInstallation?
     @Published private(set) var projects: [Project] = []
     @Published private(set) var project: Project?
+    @Published private(set) var activeProjectUUID: String?
     @Published var pipeId: String? {
         didSet {
             if oldValue != pipeId {
                 taskFilter = .all
                 searchQuery = ""
-                if let projectId = project?.id {
-                    BoardPreferences.setLastPipe(pipeId, for: projectId)
+                if let projectKey = project?.hopKey {
+                    BoardPreferences.setLastPipe(pipeId, for: projectKey)
                 }
             }
         }
@@ -309,7 +320,7 @@ final class BoardModel: ObservableObject {
             }
         }
     }
-    @Published private(set) var expandedTask: Int?
+    @Published private(set) var expandedTask: String?
     @Published private var taskLimit = taskPageSize
     @Published private var reportLimit = reportPageSize
     @Published private(set) var snapshot: ProjectSnapshot?
@@ -320,15 +331,16 @@ final class BoardModel: ObservableObject {
     init() {
         let explicit = AIBoardPaths.explicitTasksDBFromArguments()?.path
         hasExplicitDatabaseOverride = explicit != nil
-        let defaultPath = AIBoardPaths().tasksDB.path
+        let defaultPath = AIBoardPaths().boardDB.path
         let saved = BoardPreferences.selectedDatabase.map { AIBoardPaths.standardize($0).path }
         let chosen: String
         if let explicit {
             chosen = explicit
-        } else if let saved, saved == defaultPath || FileManager.default.fileExists(atPath: saved) {
+        } else if let saved, saved == defaultPath || (FileManager.default.fileExists(atPath: saved) && PipeStore.probeDatabase(at: saved) != nil) {
             chosen = saved
         } else {
             chosen = defaultPath
+            BoardPreferences.selectedDatabase = defaultPath
         }
         databasePath = chosen
         service = BoardService(initialDatabase: chosen)
@@ -344,18 +356,23 @@ final class BoardModel: ObservableObject {
         databases.first { $0.path == databasePath }
     }
 
+    /// Persistent UUIDv7 primary key of the currently selected project (auto-registered on open).
+    var projectUUID: String? {
+        snapshot?.projectId ?? activeProjectUUID ?? project?.uuid
+    }
+
     var pipe: ProjectPipe? { snapshot?.pipes.first { $0.id == pipeId } }
     var detail: PipeDetail? { snapshot?.detail.flatMap { $0.id == pipeId ? $0 : nil } }
     var projectTasks: ProjectTaskDetail? { snapshot?.projectTasks }
     var selection: BoardSelection {
-        BoardSelection(project: project?.id, pipe: pipeId, filter: taskFilter, search: searchQuery,
+        BoardSelection(project: project?.hopKey, pipe: pipeId, filter: taskFilter, search: searchQuery,
                        taskLimit: taskLimit, expandedTask: expandedTask, reportLimit: reportLimit)
     }
 
     var projectsWithPipes: [Project] {
         let activity = snapshot?.activity ?? [:]
-        return projects.filter { activity[$0.id]?.hasActivity == true }.sorted { lhs, rhs in
-            let la = activity[lhs.id], ra = activity[rhs.id]
+        return projects.filter { activity[$0.hopKey]?.hasActivity == true }.sorted { lhs, rhs in
+            let la = activity[lhs.hopKey], ra = activity[rhs.hopKey]
             let lAtt = la?.attentionCount ?? 0, rAtt = ra?.attentionCount ?? 0
             if lAtt != rAtt { return lAtt > rAtt }
             let lAct = la?.activeCount ?? 0, rAct = ra?.activeCount ?? 0
@@ -374,8 +391,13 @@ final class BoardModel: ObservableObject {
         projects = result.projects
         catalogError = result.hopError
         if let current = project {
-            self.project = projects.first { $0.id == current.id }
-            if self.project == nil { pipeId = nil }
+            self.project = projects.first { $0.hopKey == current.hopKey }
+            if let matched = self.project {
+                if let uuid = matched.uuid { activeProjectUUID = uuid }
+            } else {
+                pipeId = nil
+                activeProjectUUID = nil
+            }
         }
         await refreshEnvironment()
     }
@@ -403,6 +425,7 @@ final class BoardModel: ObservableObject {
         await service.selectDatabase(normalized)
         databasePath = normalized
         project = nil
+        activeProjectUUID = nil
         snapshot = nil
         pipeId = nil
         expandedTask = nil
@@ -424,13 +447,14 @@ final class BoardModel: ObservableObject {
         await refreshEnvironment()
         await refresh()
         if imported.isEmpty {
-            return skipped.isEmpty ? "No legacy databases found in ~/.toolbelt/ai-board." : "Already present: \(skipped.joined(separator: ", "))"
+            return skipped.isEmpty ? "No legacy tactical database found in ~/.toolbelt/ai-board." : "Already present: \(skipped.joined(separator: ", "))"
         }
         return "Imported \(imported.joined(separator: ", ")) into ~/.ai-board"
     }
 
     func goHome() {
         project = nil
+        activeProjectUUID = nil
         pipeId = nil
         expandedTask = nil
         searchQuery = ""
@@ -439,15 +463,32 @@ final class BoardModel: ObservableObject {
     }
 
     func select(_ project: Project, preferredPipe: String? = nil) {
-        if self.project?.id == project.id {
+        if self.project?.hopKey == project.hopKey {
             if pipeId != preferredPipe { pipeId = preferredPipe }
+            if projectUUID == nil {
+                Task { await ensureActiveProjectUUID(project) }
+            }
             return
         }
         snapshot = nil
         refreshError = nil
         expandedTask = nil
         self.project = project
+        activeProjectUUID = project.uuid
         pipeId = preferredPipe
+        Task { await ensureActiveProjectUUID(project) }
+    }
+
+    private func ensureActiveProjectUUID(_ target: Project) async {
+        do {
+            let uuid = try await service.ensureProject(target)
+            guard self.project?.hopKey == target.hopKey else { return }
+            activeProjectUUID = uuid
+            await refresh()
+        } catch {
+            guard self.project?.hopKey == target.hopKey else { return }
+            refreshError = error.localizedDescription
+        }
     }
 
     func selectProjectInbox() {
@@ -456,7 +497,7 @@ final class BoardModel: ObservableObject {
     }
 
     func jumpTo(_ item: AttentionItem) {
-        if let targetProject = projects.first(where: { $0.id == item.project }) {
+        if let targetProject = projects.first(where: { $0.hopKey == item.project }) {
             select(targetProject, preferredPipe: item.pipeId)
             taskFilter = .all
             searchQuery = ""
@@ -465,7 +506,7 @@ final class BoardModel: ObservableObject {
         }
     }
 
-    func focusTask(_ taskId: Int) {
+    func focusTask(_ taskId: String) {
         taskFilter = .all
         searchQuery = ""
         expandedTask = taskId
@@ -478,6 +519,7 @@ final class BoardModel: ObservableObject {
             let result = try await service.snapshot(selection)
             guard !Task.isCancelled, self.selection == selection else { return }
             if snapshot != result { snapshot = result }
+            if let pid = result.projectId { activeProjectUUID = pid }
             BoardNotifier.shared.observe(result.attention)
             if let selectedPipe = selection.pipe, !result.pipes.contains(where: { $0.id == selectedPipe }) {
                 pipeId = nil
@@ -489,7 +531,7 @@ final class BoardModel: ObservableObject {
         }
     }
 
-    func toggleTask(_ id: Int) {
+    func toggleTask(_ id: String) {
         expandedTask = expandedTask == id ? nil : id
         reportLimit = Self.reportPageSize
     }
@@ -498,18 +540,18 @@ final class BoardModel: ObservableObject {
     func showEarlierReports() { reportLimit += Self.reportPageSize }
 
     func create(_ name: String, in project: Project) async throws {
-        let id = try await service.createPipe(name: name, in: project.id)
-        if self.project?.id == project.id { pipeId = id }
+        let id = try await service.createStream(name: name, in: project)
+        if self.project?.hopKey == project.hopKey { pipeId = id }
         await refresh()
     }
 
     func renamePipe(_ pipe: ProjectPipe, to name: String) async throws {
-        try await service.renamePipe(pipe.id, to: name)
+        try await service.renameStream(pipe.id, to: name)
         await refresh()
     }
 
     func deletePipe(_ pipe: ProjectPipe) async throws {
-        try await service.deletePipe(pipe.id)
+        try await service.deleteStream(pipe.id)
         if pipeId == pipe.id { pipeId = nil }
         await refresh()
     }
@@ -520,40 +562,40 @@ final class BoardModel: ObservableObject {
     }
 
     func addTask(_ title: String, body: String, ready: Bool, in project: Project, pipeID: String?) async throws {
-        try await service.addTask(title: title, body: body, ready: ready, projectID: project.id, pipeID: pipeID)
+        try await service.addTask(title: title, body: body, ready: ready, project: project, streamID: pipeID)
         await refresh()
     }
 
     func moveTask(_ task: PipeTask, to pipeID: String?, in project: Project) async throws {
-        try await service.moveTask(task.id, to: pipeID, projectID: project.id)
+        try await service.moveTask(task.id, to: pipeID, expectedProjectID: task.projectId ?? projectUUID)
         if expandedTask == task.id && self.pipeId != nil && self.pipeId != pipeID {
             expandedTask = nil
         }
         await refresh()
     }
 
-    func editTask(_ task: PipeTask, title: String, body: String, in pipeID: String?) async throws {
-        try await service.editTask(task.id, title: title, body: body, in: pipeID)
+    func editTask(_ task: PipeTask, title: String, body: String) async throws {
+        try await service.editTask(task.id, title: title, body: body)
         await refresh()
     }
 
-    func requestChanges(_ task: PipeTask, feedback: String, in pipeID: String?, agent: String?) async throws {
-        try await service.requestChanges(task.id, feedback: feedback, in: pipeID, agent: agent)
+    func requestChanges(_ task: PipeTask, feedback: String, agent: String?) async throws {
+        try await service.requestChanges(task.id, feedback: feedback, agent: agent)
         await refresh()
     }
 
-    func deleteTask(_ task: PipeTask, in pipeID: String?) async throws {
-        try await service.deleteTask(task.id, in: pipeID)
+    func deleteTask(_ task: PipeTask) async throws {
+        try await service.deleteTask(task.id)
         if expandedTask == task.id { expandedTask = nil }
         await refresh()
     }
 
-    func setStatus(_ status: TaskStatus, for task: PipeTask, in pipeID: String?, agent: String?) async throws {
-        try await service.setStatus(status, for: task.id, in: pipeID, agent: agent)
+    func setStatus(_ status: TaskStatus, for task: PipeTask, agent: String?) async throws {
+        try await service.setStatus(status, for: task.id, agent: agent)
         await refresh()
     }
 
-    func detach(_ member: PipeMember?, from pipeId: String) async throws {
+    func detach(_ member: PipeMember, from pipeId: String) async throws {
         try await service.detachWorker(member, from: pipeId)
         await refresh()
     }

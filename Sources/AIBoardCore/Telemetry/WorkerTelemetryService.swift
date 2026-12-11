@@ -1,7 +1,6 @@
 import Foundation
 
-/// Event-driven live worker visibility service (`agent pulse` & `agent peek`).
-/// Fast-path fail-open hook ingestion + on-read incremental journal tail refresh.
+/// Event-driven worker liveness & incremental thought-feed service built on `board.db` (`members`, `tasks`, `worker_thoughts`).
 public final class WorkerTelemetryService: @unchecked Sendable {
     public let paths: AIBoardPaths
 
@@ -14,7 +13,7 @@ public final class WorkerTelemetryService: @unchecked Sendable {
         db: SQLiteConnection,
         memberID: String,
         sessionID: String,
-        vendor: String? = nil,
+        vendor: String,
         explicitJournal: String? = nil,
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> String? {
@@ -22,9 +21,8 @@ public final class WorkerTelemetryService: @unchecked Sendable {
             ?? JournalParser.resolveJournalPath(sessionID: sessionID, vendor: vendor, home: home)
         guard let resolved else { return nil }
         do {
-            try PipeStore.ensureTelemetrySchema(db)
             try db.transaction(write: true) {
-                try db.run("UPDATE pipe_members SET journal_path=? WHERE id=?", [.text(resolved), .text(memberID)])
+                try db.run("UPDATE members SET journal_path=? WHERE id=?", [.text(resolved), .text(memberID)])
             }
             return resolved
         } catch {
@@ -44,31 +42,21 @@ public final class WorkerTelemetryService: @unchecked Sendable {
     ) -> [String: Any] {
         let sessionID = rawSessionID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sessionID.isEmpty else { return ["matched": false] }
-        guard let db = SQLiteConnection.openExistingFast(path: paths.tasksDB.path, busyTimeoutMs: 500) else {
+        guard let db = SQLiteConnection.openExistingFast(path: paths.boardDB.path, busyTimeoutMs: 500) else {
             return ["matched": false]
         }
 
         do {
-            guard let memberID = try? db.scalarText(
-                "SELECT id FROM pipe_members WHERE session_id=? AND detached_at IS NULL LIMIT 1",
-                [.text(sessionID)]
-            ) else {
-                return ["matched": false]
-            }
-
-            try db.execute("PRAGMA foreign_keys=ON")
-            try PipeStore.ensureTelemetrySchema(db)
-
             guard let member = try db.query(
                 """
-                SELECT id, pipe_id, vendor, session_name, session_id, journal_path, live_state,
+                SELECT id, stream_id, vendor, session_name, session_id, journal_path, live_state,
                        active_tool, last_activity_at, COALESCE(last_journal_offset, 0)
-                FROM pipe_members WHERE id=? AND detached_at IS NULL
+                FROM members WHERE session_id=? AND detached_at IS NULL LIMIT 1
                 """,
-                [.text(memberID)],
+                [.text(sessionID)],
                 map: {
                     (
-                        id: $0.string(0), pipeID: $0.string(1), vendor: $0.string(2),
+                        id: $0.string(0), streamID: $0.string(1), vendor: $0.string(2),
                         sessionName: $0.string(3), sessionID: $0.string(4),
                         journalPath: $0.text(5), liveState: WorkerLiveState(raw: $0.text(6)),
                         activeTool: $0.text(7), lastActivityAt: $0.text(8), lastOffset: $0.int(9)
@@ -78,18 +66,16 @@ public final class WorkerTelemetryService: @unchecked Sendable {
                 return ["matched": false]
             }
 
-            let taskID = try db.scalarInt(
-                "SELECT id FROM pipe_tasks WHERE member_id=? AND status='running' LIMIT 1",
+            try db.execute("PRAGMA foreign_keys=ON")
+            let taskID = try db.scalarText(
+                "SELECT id FROM tasks WHERE member_id=? AND status='running' LIMIT 1",
                 [.text(member.id)]
             )
             let explicitURL = JournalParser.validRegularFile(journal)
             // Keep hot-path pulse strictly O(1) without recursive home-directory scans.
-            // Journal discovery runs on bind and on-demand peek (or when --journal is passed).
             let journalPath = explicitURL?.path ?? member.journalPath
-
             let startOffset = (explicitURL != nil && explicitURL?.path != member.journalPath) ? 0 : member.lastOffset
 
-            // Read journal delta strictly OUTSIDE any write transaction.
             let (parsed, newOffset, _, _) = readJournal(path: journalPath, vendor: member.vendor, offset: startOffset)
             let now = AIBoardTime.utcStamp()
             var pendingEvents = parsed?.events ?? []
@@ -115,25 +101,25 @@ public final class WorkerTelemetryService: @unchecked Sendable {
                 }
 
             case .postTool:
-                let baseTool = DomainValidation.clipText(tool ?? member.activeTool ?? "tool", maxChars: TelemetryLimits.maxActiveToolChars)
-                let cleanBase = baseTool.isEmpty ? "tool" : baseTool
-                let statusLabel = (status?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "error") ? "error" : "ok"
-                let summary = DomainValidation.clipText("\(cleanBase) (\(statusLabel))", maxChars: TelemetryLimits.maxThoughtSummaryChars)
+                let clipped = DomainValidation.clipText(tool ?? member.activeTool ?? "tool", maxChars: TelemetryLimits.maxActiveToolChars)
+                let finalTool = clipped.isEmpty ? "tool" : clipped
+                let cleanStatus = DomainValidation.clipText(status ?? "ok", maxChars: 24)
+                let summary = DomainValidation.clipText("\(finalTool) (\(cleanStatus.isEmpty ? "ok" : cleanStatus))",
+                                                        maxChars: TelemetryLimits.maxThoughtSummaryChars)
                 newState = .thinking
                 newActiveTool = nil
                 let anchor = try pulseAnchor(db: db, memberID: member.id, kind: "tool_done", summary: summary,
                                              currentState: member.liveState, expectedState: .thinking, callID: callID)
-                let generic = "tool (\(statusLabel))"
-                if let idx = pendingEvents.firstIndex(where: { $0.kind == "tool_done" && ($0.summary == summary || $0.summary == generic) }) {
-                    let prev = pendingEvents[idx]
-                    pendingEvents[idx] = ParsedJournalEvent(kind: "tool_done", summary: summary, sourceHash: prev.sourceHash, createdAt: prev.createdAt)
+                let pulseEvent = ParsedJournalEvent(
+                    kind: "tool_done",
+                    summary: summary,
+                    sourceHash: AIBoardHash.sha256Hex(["pulse", "tool_done", anchor, summary]),
+                    createdAt: now
+                )
+                if let idx = pendingEvents.firstIndex(where: { $0.kind == "tool_done" }) {
+                    pendingEvents[idx] = pulseEvent
                 } else {
-                    pendingEvents.append(ParsedJournalEvent(
-                        kind: "tool_done",
-                        summary: summary,
-                        sourceHash: AIBoardHash.sha256Hex(["pulse", "tool_done", anchor, summary]),
-                        createdAt: now
-                    ))
+                    pendingEvents.append(pulseEvent)
                 }
 
             case .stop:
@@ -142,11 +128,12 @@ public final class WorkerTelemetryService: @unchecked Sendable {
             }
 
             let inserted: Int = try db.transaction(write: true) {
-                let count = try insertThoughts(db: db, memberID: member.id, taskID: taskID, events: pendingEvents, defaultTimestamp: now)
+                let count = try insertThoughts(db: db, memberID: member.id, taskID: taskID, events: pendingEvents)
                 try db.run(
                     """
-                    UPDATE pipe_members
-                    SET journal_path=?, live_state=?, active_tool=?, last_activity_at=?, last_journal_offset=?
+                    UPDATE members
+                    SET journal_path=COALESCE(?, journal_path),
+                        live_state=?, active_tool=?, last_activity_at=?, last_journal_offset=?
                     WHERE id=?
                     """,
                     [
@@ -160,17 +147,16 @@ public final class WorkerTelemetryService: @unchecked Sendable {
                 )
                 return count
             }
-
             AIBoardIPC.postBoardChanged()
             return [
                 "matched": true,
                 "member_id": member.id,
                 "live_state": newState.rawValue,
-                "active_tool": newActiveTool as Any,
+                "active_tool": newActiveTool ?? NSNull(),
                 "inserted": inserted
             ]
         } catch {
-            return ["matched": false, "skipped": true]
+            return ["matched": false]
         }
     }
 
@@ -180,45 +166,52 @@ public final class WorkerTelemetryService: @unchecked Sendable {
         after: Int = 0,
         limit: Int = 10,
         scope: AgentBindingScope? = nil,
-        now: Date = Date(),
-        home: URL = FileManager.default.homeDirectoryForCurrentUser
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        now: Date = Date()
     ) throws -> WorkerTelemetrySnapshot {
         try DomainValidation.validatePage(after: after, limit: limit)
-        try PipeStore.ensureTelemetrySchema(db)
-        let member = try resolveTargetMember(db: db, target: target, scope: scope)
-        let taskID = try db.scalarInt(
-            "SELECT id FROM pipe_tasks WHERE member_id=? AND status='running' LIMIT 1",
-            [.text(member.id)]
-        )
+        let member = try resolveMember(db: db, target: target, scope: scope)
+        let runningRow = try db.query(
+            "SELECT id, seq FROM tasks WHERE member_id=? AND status='running' LIMIT 1",
+            [.text(member.id)],
+            map: { ($0.string(0), $0.int(1)) }
+        ).first
 
         let journalPath = member.journalPath
             ?? JournalParser.resolveJournalPath(sessionID: member.sessionID, vendor: member.vendor, home: home)
-
-        let (parsed, newOffset, mtime, readAny) = readJournal(path: journalPath, vendor: member.vendor, offset: member.lastOffset)
+        let (parsed, newOffset, mtime, sizeChanged) = readJournal(path: journalPath, vendor: member.vendor, offset: member.lastOffset)
 
         var liveState = member.liveState
         var activeTool = member.activeTool
         var lastActivityAt = member.lastActivityAt
-        var pendingTools: [String] = []
+        let pendingTools = parsed?.pendingTools ?? []
 
-        if let parsed {
-            pendingTools = parsed.pendingTools
-            let nowStamp = AIBoardTime.utcStamp(now)
-            if readAny && (parsed.liveState != nil || liveState == .unknown) {
-                if let pState = parsed.liveState {
-                    liveState = pState
-                    activeTool = parsed.activeTool
-                }
-                lastActivityAt = parsed.lastTimestamp ?? mtime.map { AIBoardTime.utcStamp($0) } ?? nowStamp
+        if let parsed, sizeChanged {
+            let ts = parsed.lastTimestamp ?? mtime.map { AIBoardTime.utcStamp($0) } ?? AIBoardTime.utcStamp(now)
+            if !parsed.pendingTools.isEmpty {
+                liveState = .runningTool
+                activeTool = DomainValidation.clipText(parsed.pendingTools.last, maxChars: TelemetryLimits.maxActiveToolChars)
+            } else if parsed.turnComplete {
+                liveState = .idle
+                activeTool = nil
+            } else if parsed.events.contains(where: { $0.kind == "thinking" || $0.kind == "tool_done" }) {
+                liveState = .thinking
+                activeTool = nil
+            } else if parsed.events.contains(where: { $0.kind == "assistant_note" }) {
+                liveState = .idle
+                activeTool = nil
             }
-            try? db.transaction(write: true) {
-                if !parsed.events.isEmpty {
-                    _ = try insertThoughts(db: db, memberID: member.id, taskID: taskID, events: parsed.events, defaultTimestamp: nowStamp)
-                }
+            if lastActivityAt == nil || ts >= (lastActivityAt ?? "") {
+                lastActivityAt = ts
+            }
+
+            try db.transaction(write: true) {
+                _ = try insertThoughts(db: db, memberID: member.id, taskID: runningRow?.0, events: parsed.events)
                 try db.run(
                     """
-                    UPDATE pipe_members
-                    SET journal_path=?, live_state=?, active_tool=?, last_activity_at=?, last_journal_offset=?
+                    UPDATE members
+                    SET journal_path=COALESCE(?, journal_path),
+                        live_state=?, active_tool=?, last_activity_at=?, last_journal_offset=?
                     WHERE id=?
                     """,
                     [
@@ -233,7 +226,7 @@ public final class WorkerTelemetryService: @unchecked Sendable {
             }
         } else if let journalPath, member.journalPath == nil {
             _ = try? db.transaction(write: true) {
-                try db.run("UPDATE pipe_members SET journal_path=? WHERE id=?", [.text(journalPath), .text(member.id)])
+                try db.run("UPDATE members SET journal_path=? WHERE id=?", [.text(journalPath), .text(member.id)])
             }
         }
 
@@ -250,7 +243,7 @@ public final class WorkerTelemetryService: @unchecked Sendable {
         ) { row in
             let rawAt = row.string(4)
             return WorkerThought(
-                id: row.int(0), taskId: row.optionalInt(1), kind: row.string(2),
+                id: row.int(0), taskId: row.text(1), kind: row.string(2),
                 summary: row.string(3), createdAt: AIBoardTime.parseISO8601(rawAt), createdAtRaw: rawAt
             )
         }
@@ -261,11 +254,12 @@ public final class WorkerTelemetryService: @unchecked Sendable {
 
         return WorkerTelemetrySnapshot(
             memberID: member.id,
-            pipeID: member.pipeID,
+            streamID: member.streamID,
             sessionID: member.sessionID,
             vendor: member.vendor,
             sessionName: member.sessionName,
-            taskID: taskID,
+            taskID: runningRow?.0,
+            taskSeq: runningRow?.1,
             verdict: verdict,
             liveState: liveState,
             activeTool: activeTool,
@@ -276,25 +270,22 @@ public final class WorkerTelemetryService: @unchecked Sendable {
         )
     }
 
-    public func pipeWorkerSummaries(db: SQLiteConnection, pipeID: String, now: Date = Date()) throws -> [WorkerSummary] {
-        guard try db.tableExists("pipe_members") else { return [] }
-        let cols = try db.tableColumns("pipe_members")
-        let hasLive = cols.contains("live_state") && cols.contains("active_tool") && cols.contains("last_activity_at")
-        let selectLive = hasLive ? "m.live_state, m.active_tool, m.last_activity_at" : "NULL, NULL, NULL"
-        return try db.query(
+    public func streamWorkerSummaries(db: SQLiteConnection, streamID: String, now: Date = Date()) throws -> [WorkerSummary] {
+        try db.query(
             """
-            SELECT m.id, m.vendor, m.session_name, m.session_id, \(selectLive),
-                   (SELECT t.id FROM pipe_tasks t WHERE t.member_id=m.id AND t.status='running' LIMIT 1)
-            FROM pipe_members m WHERE m.pipe_id=? AND m.detached_at IS NULL ORDER BY m.attached_at, m.id
+            SELECT m.id, m.vendor, m.session_name, m.session_id, m.live_state, m.active_tool, m.last_activity_at,
+                   (SELECT t.id FROM tasks t WHERE t.member_id=m.id AND t.status='running' LIMIT 1),
+                   (SELECT t.seq FROM tasks t WHERE t.member_id=m.id AND t.status='running' LIMIT 1)
+            FROM members m WHERE m.stream_id=? AND m.detached_at IS NULL ORDER BY m.attached_at, m.id
             """,
-            [.text(pipeID)]
+            [.text(streamID)]
         ) { row in
             let state = WorkerLiveState(raw: row.text(4))
             let lastAt = row.text(6)
             let secs = secondsSince(lastAt, now: now)
             return WorkerSummary(
                 memberID: row.string(0), vendor: row.string(1), sessionName: row.string(2),
-                sessionID: row.string(3), taskID: row.optionalInt(7), liveState: state,
+                sessionID: row.string(3), taskID: row.text(7), taskSeq: row.optionalInt(8), liveState: state,
                 activeTool: row.text(5), lastActivityAt: lastAt,
                 verdict: computeVerdict(liveState: state, pendingTools: [], secondsSinceUpdate: secs)
             )
@@ -303,10 +294,8 @@ public final class WorkerTelemetryService: @unchecked Sendable {
 
     public func memberLiveFields(db: SQLiteConnection, memberID: String?) -> (liveState: WorkerLiveState, activeTool: String?, lastActivityAt: String?) {
         guard let memberID,
-              let cols = try? db.tableColumns("pipe_members"),
-              cols.contains("live_state"), cols.contains("active_tool"), cols.contains("last_activity_at"),
               let row = try? db.query(
-                  "SELECT live_state, active_tool, last_activity_at FROM pipe_members WHERE id=?",
+                  "SELECT live_state, active_tool, last_activity_at FROM members WHERE id=?",
                   [.text(memberID)],
                   map: { (WorkerLiveState(raw: $0.text(0)), $0.text(1), $0.text(2)) }
               ).first else {
@@ -319,8 +308,8 @@ public final class WorkerTelemetryService: @unchecked Sendable {
 
     private struct MemberLookupRow {
         let id: String
-        let pipeID: String
-        let pipeProject: String
+        let streamID: String
+        let projectID: String
         let vendor: String
         let sessionName: String
         let sessionID: String
@@ -331,68 +320,79 @@ public final class WorkerTelemetryService: @unchecked Sendable {
         let lastOffset: Int
     }
 
-    private func resolveTargetMember(db: SQLiteConnection, target rawTarget: String, scope: AgentBindingScope?) throws -> MemberLookupRow {
+    private func resolveMember(db: SQLiteConnection, target rawTarget: String, scope: AgentBindingScope?) throws -> MemberLookupRow {
         let target = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty else {
-            throw BoardError(message: "provide a member ID, session ID, or task ID to peek")
-        }
-        guard try db.tableExists("pipe_members") else {
-            throw BoardError(message: "no named workers exist in this database")
-        }
+        guard !target.isEmpty else { throw BoardError(message: "provide a member UUID, session UUID, external session ID, or task ID/#number") }
 
         let selectPrefix = """
-            SELECT m.id, m.pipe_id, p.project, m.vendor, m.session_name, m.session_id,
+            SELECT m.id, m.stream_id, s.project_id, m.vendor, m.session_name, m.session_id,
                    m.journal_path, m.live_state, m.active_tool, m.last_activity_at, COALESCE(m.last_journal_offset, 0)
-            FROM pipe_members m JOIN pipes p ON p.id=m.pipe_id
+            FROM members m JOIN streams s ON s.id=m.stream_id
             """
-
-        func mapRow(_ r: SQLiteRow) -> MemberLookupRow {
+        let mapRow: (SQLiteRow) -> MemberLookupRow = {
             MemberLookupRow(
-                id: r.string(0), pipeID: r.string(1), pipeProject: r.string(2),
-                vendor: r.string(3), sessionName: r.string(4), sessionID: r.string(5),
-                journalPath: r.text(6), liveState: WorkerLiveState(raw: r.text(7)),
-                activeTool: r.text(8), lastActivityAt: r.text(9), lastOffset: r.int(10)
+                id: $0.string(0), streamID: $0.string(1), projectID: $0.string(2),
+                vendor: $0.string(3), sessionName: $0.string(4), sessionID: $0.string(5),
+                journalPath: $0.text(6), liveState: WorkerLiveState(raw: $0.text(7)),
+                activeTool: $0.text(8), lastActivityAt: $0.text(9), lastOffset: $0.int(10)
             )
         }
 
         var member: MemberLookupRow?
 
-        if target.hasPrefix("M-") {
-            member = try db.query("\(selectPrefix) WHERE m.id=?", [.text(target)], map: mapRow).first
-        } else if DomainValidation.isSessionHandle(target) {
-            if try db.tableExists("agent_bindings"),
-               let raw = try db.scalarText("SELECT scope FROM agent_bindings WHERE session=?", [.text(target)]),
-               let data = raw.data(using: .utf8),
-               let bound = try? JSONDecoder().decode(AgentBindingScope.self, from: data),
-               let workerID = bound.worker, workerID.hasPrefix("M-") {
-                member = try db.query("\(selectPrefix) WHERE m.id=?", [.text(workerID)], map: mapRow).first
-            }
-        } else if let taskID = Int(target), target.allSatisfy(\.isNumber) {
-            guard let taskInfo = try db.query(
-                "SELECT t.member_id, t.pipe_id, p.project FROM pipe_tasks t JOIN pipes p ON p.id=t.pipe_id WHERE t.id=?",
-                [.integer(taskID)],
-                map: { ($0.text(0), $0.string(1), $0.string(2)) }
-            ).first else {
-                throw BoardError(message: "unknown task #\(taskID)")
-            }
-            if let scope {
-                if taskInfo.2 != scope.project || (scope.pipe != nil && taskInfo.1 != scope.pipe) {
-                    throw BoardError(message: "that task is outside this agent binding")
+        // 1. Direct member UUID lookup
+        if UUIDv7.isUUID(target) {
+            member = try db.query("\(selectPrefix) WHERE m.id=?", [.text(target.lowercased())], map: mapRow).first
+        }
+        // 2. Agent binding session UUID lookup
+        if member == nil && UUIDv7.isUUID(target),
+           let raw = try db.scalarText("SELECT scope FROM agent_bindings WHERE session=?", [.text(target.lowercased())]),
+           let data = raw.data(using: .utf8),
+           let bound = try? JSONDecoder().decode(AgentBindingScope.self, from: data),
+           let mID = bound.memberID {
+            member = try db.query("\(selectPrefix) WHERE m.id=?", [.text(mID)], map: mapRow).first
+        }
+        // 3. Task UUID or per-project #seq lookup
+        if member == nil {
+            let trimmedNum = target.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+            if UUIDv7.isUUID(target) || (Int(trimmedNum).map({ $0 > 0 }) ?? false) {
+                let taskInfo: (memberID: String?, streamID: String?, projectID: String)?
+                if UUIDv7.isUUID(target) {
+                    taskInfo = try db.query(
+                        "SELECT member_id, stream_id, project_id FROM tasks WHERE id=?",
+                        [.text(target.lowercased())],
+                        map: { ($0.text(0), $0.text(1), $0.string(2)) }
+                    ).first
+                } else if let seq = Int(trimmedNum), let scope {
+                    taskInfo = try db.query(
+                        "SELECT member_id, stream_id, project_id FROM tasks WHERE project_id=? AND seq=?",
+                        [.text(scope.projectID), .integer(seq)],
+                        map: { ($0.text(0), $0.text(1), $0.string(2)) }
+                    ).first
+                } else {
+                    taskInfo = nil
+                }
+                if let taskInfo {
+                    if let scope, taskInfo.projectID != scope.projectID || (scope.streamID != nil && taskInfo.streamID != scope.streamID) {
+                        throw BoardError(message: "that task is outside this agent binding")
+                    }
+                    guard let mID = taskInfo.memberID else {
+                        throw BoardError(message: "task '\(target)' is not assigned to a worker")
+                    }
+                    member = try db.query("\(selectPrefix) WHERE m.id=?", [.text(mID)], map: mapRow).first
                 }
             }
-            guard let mID = taskInfo.0 else {
-                throw BoardError(message: "task #\(taskID) is not assigned to a named worker")
-            }
-            member = try db.query("\(selectPrefix) WHERE m.id=?", [.text(mID)], map: mapRow).first
-        } else {
+        }
+        // 4. External client session_id lookup
+        if member == nil {
             var clauses = ["m.session_id=? AND m.detached_at IS NULL"]
             var params: [SQLValue] = [.text(target)]
             if let scope {
-                clauses.append("p.project=?")
-                params.append(.text(scope.project))
-                if let p = scope.pipe {
-                    clauses.append("m.pipe_id=?")
-                    params.append(.text(p))
+                clauses.append("s.project_id=?")
+                params.append(.text(scope.projectID))
+                if let s = scope.streamID {
+                    clauses.append("m.stream_id=?")
+                    params.append(.text(s))
                 }
             }
             member = try db.query(
@@ -403,18 +403,18 @@ public final class WorkerTelemetryService: @unchecked Sendable {
         }
 
         guard let member else {
-            throw BoardError(message: "unknown worker target '\(target)'")
+            throw BoardError(message: "unknown worker '\(target)'")
         }
         if let scope {
-            if member.pipeProject != scope.project || (scope.pipe != nil && member.pipeID != scope.pipe) {
+            if member.projectID != scope.projectID || (scope.streamID != nil && member.streamID != scope.streamID) {
                 throw BoardError(message: "that worker is outside this agent binding")
             }
         }
         return member
     }
 
-    private func readJournal(path: String?, vendor: String?, offset: Int) -> (JournalParseResult?, Int, Date?, Bool) {
-        guard let url = JournalParser.validRegularFile(path) else {
+    private func readJournal(path: String?, vendor: String, offset: Int) -> (parsed: JournalParseResult?, newOffset: Int, mtime: Date?, changed: Bool) {
+        guard let path, let url = JournalParser.validRegularFile(path) else {
             return (nil, offset, nil, false)
         }
         let delta = JournalParser.readDelta(path: url, offset: offset)
@@ -422,7 +422,8 @@ public final class WorkerTelemetryService: @unchecked Sendable {
             return (nil, delta.newOffset, delta.mtime, false)
         }
         let client = JournalParser.detectClient(path: url, vendor: vendor)
-        return (JournalParser.parseLines(delta.lines, client: client), delta.newOffset, delta.mtime, true)
+        let result = JournalParser.parseLines(delta.lines, client: client)
+        return (result, delta.newOffset, delta.mtime, delta.newOffset != offset || !result.events.isEmpty)
     }
 
     private func pulseAnchor(
@@ -434,35 +435,34 @@ public final class WorkerTelemetryService: @unchecked Sendable {
         expectedState: WorkerLiveState,
         callID: String?
     ) throws -> String {
-        if let callID, !callID.isEmpty { return "call:\(callID)" }
-        let latest = try db.query(
-            "SELECT id, kind, summary FROM worker_thoughts WHERE member_id=? ORDER BY id DESC LIMIT 1",
-            [.text(memberID)]
-        ) { ($0.int(0), $0.string(1), $0.string(2)) }.first
-        if let latest, latest.1 == kind && latest.2 == summary && currentState == expectedState {
-            return "dup:\(latest.0)"
+        if let callID, !callID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "call:\(callID.trimmingCharacters(in: .whitespacesAndNewlines))"
         }
-        return "seq:\((latest?.0 ?? 0) + 1)"
+        let last = try db.query(
+            "SELECT id, kind, summary FROM worker_thoughts WHERE member_id=? ORDER BY id DESC LIMIT 1",
+            [.text(memberID)],
+            map: { ($0.int(0), $0.string(1), $0.string(2)) }
+        ).first
+        if let last, currentState == expectedState, last.1 == kind, last.2 == summary {
+            return "repeat:\(last.0)"
+        }
+        return "step:\(last?.0 ?? 0)"
     }
 
-    private func insertThoughts(
-        db: SQLiteConnection,
-        memberID: String,
-        taskID: Int?,
-        events: [ParsedJournalEvent],
-        defaultTimestamp: String
-    ) throws -> Int {
+    private func insertThoughts(db: SQLiteConnection, memberID: String, taskID: String?, events: [ParsedJournalEvent]) throws -> Int {
+        guard !events.isEmpty else { return 0 }
         var inserted = 0
         for ev in events {
+            let summary = DomainValidation.clipText(ev.summary, maxChars: TelemetryLimits.maxThoughtSummaryChars)
+            guard !summary.isEmpty else { continue }
             let changed = try db.run(
                 """
                 INSERT OR IGNORE INTO worker_thoughts(member_id, task_id, kind, summary, created_at, source_hash)
                 VALUES (?,?,?,?,?,?)
                 """,
                 [
-                    .text(memberID), taskID.map(SQLValue.integer) ?? .null,
-                    .text(ev.kind), .text(ev.summary),
-                    .text(ev.createdAt ?? defaultTimestamp), .text(ev.sourceHash)
+                    .text(memberID), taskID.map(SQLValue.text) ?? .null,
+                    .text(ev.kind), .text(summary), .text(ev.createdAt ?? AIBoardTime.utcStamp()), .text(ev.sourceHash)
                 ]
             )
             inserted += changed
@@ -481,16 +481,18 @@ public final class WorkerTelemetryService: @unchecked Sendable {
         return inserted
     }
 
-    private func secondsSince(_ raw: String?, now: Date) -> Int? {
-        guard let date = AIBoardTime.parseISO8601(raw) else { return nil }
+    private func secondsSince(_ rawStamp: String?, now: Date) -> Int? {
+        guard let date = AIBoardTime.parseISO8601(rawStamp) else { return nil }
         return max(0, Int(now.timeIntervalSince(date)))
     }
 
     private func computeVerdict(liveState: WorkerLiveState, pendingTools: [String], secondsSinceUpdate: Int?) -> WorkerVerdict {
-        if !pendingTools.isEmpty { return .busy }
-        if liveState == .runningTool || liveState == .thinking { return .busy }
+        if !pendingTools.isEmpty || liveState == .runningTool { return .busy }
+        if liveState == .thinking {
+            if let s = secondsSinceUpdate, s > 180 { return .unknown }
+            return .busy
+        }
         if liveState == .idle { return .idle }
-        if let secondsSinceUpdate, secondsSinceUpdate <= 30 { return .busy }
         return .unknown
     }
 }

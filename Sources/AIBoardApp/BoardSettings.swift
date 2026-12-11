@@ -82,8 +82,7 @@ struct BoardSettings: View {
     @State private var working = false
 
     private var hasLegacyToolbeltDB: Bool {
-        FileManager.default.fileExists(atPath: AIBoardPaths.legacyToolbeltHome.appending(path: "tasks.db").path)
-            || FileManager.default.fileExists(atPath: AIBoardPaths.legacyToolbeltHome.appending(path: "board.db").path)
+        FileManager.default.fileExists(atPath: AIBoardPaths.legacyToolbeltHome.appending(path: "board.db").path)
     }
 
     var body: some View {

@@ -84,7 +84,7 @@ final class AIBoardMCPServerTests: XCTestCase {
 
         let unknownParam = try XCTUnwrap(send(server, [
             "jsonrpc": "2.0", "id": 6, "method": "tools/call",
-            "params": ["name": "board_session", "arguments": ["action": "take", "session": "A-0", "bogus": 1]]
+            "params": ["name": "board_session", "arguments": ["action": "take", "session": UUIDv7.generate(), "bogus": 1]]
         ]))
         XCTAssertEqual((unknownParam["error"] as? [String: Any])?["code"] as? Int, -32602)
     }
@@ -103,34 +103,45 @@ final class AIBoardMCPServerTests: XCTestCase {
 
         let paths = AIBoardPaths(home: tmp.appending(path: "home"))
         let pipeStore = PipeStore(paths: paths)
-        let pipeID = try XCTUnwrap(pipeStore.createPipe(project: "personal/repo", name: "Sprint")["id"] as? String)
+        let projRow = try pipeStore.ensureProject(hopKey: "personal/repo", name: "repo", scope: "personal")
+        let streamID = try XCTUnwrap(pipeStore.createStream(project: projRow.id, name: "Sprint", hopBinary: hop)["id"] as? String)
         let server = AIBoardMCPServer(paths: paths, hopBinary: hop)
 
+        // Universal target binding with pure UUIDv7 (stream orchestrator + worker)
         let orch = try callTool(server, name: "board_session", arguments: [
-            "action": "bind", "pipe": pipeID, "role": "orchestrator", "vendor": "Claude", "session_name": "Lead"
+            "action": "bind", "target": streamID, "role": "orchestrator", "vendor": "Claude", "session_name": "Lead"
         ])
         let worker = try callTool(server, name: "board_session", arguments: [
-            "action": "bind", "pipe": pipeID, "role": "worker", "checkout": proj.path,
+            "action": "bind", "target": streamID, "role": "worker", "checkout": proj.path,
             "vendor": "Codex", "session_name": "W1", "session_id": "mcp-w1"
         ])
         let orchSession = try XCTUnwrap(orch["session"] as? String)
         let workerSession = try XCTUnwrap(worker["session"] as? String)
         let memberID = try XCTUnwrap(worker["member_id"] as? String)
+        XCTAssertTrue(UUIDv7.isUUID(orchSession))
+        XCTAssertTrue(UUIDv7.isUUID(workerSession))
+        XCTAssertTrue(UUIDv7.isUUID(memberID))
 
         let assigned = try callTool(server, name: "board_tasks", arguments: [
             "action": "assign", "session": orchSession, "pipe": "Sprint",
             "title": "MCP task", "body": "## Goal\nVerify", "draft": true, "request": "r1"
         ])
-        let taskID = try XCTUnwrap(assigned["id"] as? Int)
+        let taskID = try XCTUnwrap(assigned["id"] as? String)
+        XCTAssertTrue(UUIDv7.isUUID(taskID))
+        XCTAssertEqual(assigned["seq"] as? Int, 1)
+
+        // Edit using per-project #seq string, then mark ready using task UUIDv7!
         _ = try callTool(server, name: "board_tasks", arguments: [
             "action": "edit", "session": orchSession, "pipe": "Sprint",
-            "task": taskID, "title": "MCP task v2", "body": "## Goal\nVerify compact MCP"
+            "task": "#1", "title": "MCP task v2", "body": "## Goal\nVerify compact MCP"
         ])
         _ = try callTool(server, name: "board_tasks", arguments: [
             "action": "set_readiness", "session": orchSession, "pipe": "Sprint", "task": taskID, "ready": true
         ])
 
         let claimed = try callTool(server, name: "board_session", arguments: ["action": "take", "session": workerSession])
+        XCTAssertEqual(claimed["id"] as? String, taskID)
+        XCTAssertEqual(claimed["seq"] as? Int, 1)
         XCTAssertEqual(claimed["receipt"] as? String, "\(taskID).1")
         let resumed = try callTool(server, name: "board_session", arguments: ["action": "resume", "session": workerSession])
         XCTAssertEqual(resumed["receipt"] as? String, "\(taskID).1")
@@ -138,7 +149,7 @@ final class AIBoardMCPServerTests: XCTestCase {
         _ = WorkerTelemetryService(paths: paths).pulse(sessionID: "mcp-w1", event: .preTool, tool: "Bash(swift test)", callID: "t1")
         let wStatus = try callTool(server, name: "board_worker", arguments: ["action": "status", "session": orchSession, "target": memberID])
         XCTAssertEqual(wStatus["verdict"] as? String, "BUSY")
-        let wThoughts = try callTool(server, name: "board_worker", arguments: ["action": "thoughts", "session": orchSession, "target": String(taskID)])
+        let wThoughts = try callTool(server, name: "board_worker", arguments: ["action": "thoughts", "session": orchSession, "target": taskID])
         XCTAssertEqual((wThoughts["thoughts"] as? [[String: Any]])?.count, 1)
 
         _ = try callTool(server, name: "board_tasks", arguments: [
@@ -154,7 +165,8 @@ final class AIBoardMCPServerTests: XCTestCase {
         let second = try callTool(server, name: "board_tasks", arguments: [
             "action": "assign", "session": orchSession, "pipe": "Sprint", "title": "Throwaway", "body": "Body"
         ])
-        let secondID = try XCTUnwrap(second["id"] as? Int)
+        let secondID = try XCTUnwrap(second["id"] as? String)
+        XCTAssertEqual(second["seq"] as? Int, 2)
         _ = try callTool(server, name: "board_tasks", arguments: [
             "action": "request_changes", "session": orchSession, "pipe": "Sprint", "task": secondID, "body": "Add test"
         ])
@@ -165,27 +177,29 @@ final class AIBoardMCPServerTests: XCTestCase {
             "action": "delete", "session": orchSession, "pipe": "Sprint", "task": secondID
         ])
 
-        // Project-level Inbox assign + move to stream via project-scoped orchestrator
+        // Project-level Inbox assign + move to stream via universal Project UUIDv7 target bind
         let projOrch = try callTool(server, name: "board_session", arguments: [
-            "action": "bind", "project": "personal/repo", "role": "orchestrator", "vendor": "Claude", "session_name": "PM"
+            "action": "bind", "target": projRow.id, "vendor": "Claude", "session_name": "PM"
         ])
+        XCTAssertEqual(projOrch["scope"] as? String, "project")
         let projOrchSession = try XCTUnwrap(projOrch["session"] as? String)
         let inboxTask = try callTool(server, name: "board_tasks", arguments: [
             "action": "assign", "session": projOrchSession, "title": "Project-level brief", "body": "Route later"
         ])
-        let inboxID = try XCTUnwrap(inboxTask["id"] as? Int)
-        XCTAssertTrue(inboxTask["pipe_id"] is NSNull)
+        let inboxID = try XCTUnwrap(inboxTask["id"] as? String)
+        XCTAssertTrue(inboxTask["stream_id"] is NSNull)
         let movedTask = try callTool(server, name: "board_tasks", arguments: [
             "action": "move", "session": projOrchSession, "task": inboxID, "pipe": "Sprint"
         ])
-        XCTAssertEqual(movedTask["pipe_id"] as? String, pipeID)
+        XCTAssertEqual(movedTask["stream_id"] as? String, streamID)
 
         let createdStream = try callTool(server, name: "board_session", arguments: [
             "action": "create_stream", "session": projOrchSession, "pipe": "QA"
         ])
         XCTAssertEqual(createdStream["name"] as? String, "QA")
+        XCTAssertTrue(UUIDv7.isUUID(try XCTUnwrap(createdStream["id"] as? String)))
 
-        // Tactical board: add, set, overview, done, archive
+        // Tactical board (tactical.db): add, set, overview, done, archive
         let tacAdd = try callTool(server, name: "board_tactical", arguments: [
             "action": "add", "title": "Ship compact MCP", "project": "ai-board", "status": "in_progress", "priority": 1
         ])

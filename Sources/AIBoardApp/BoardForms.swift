@@ -18,7 +18,7 @@ struct ProjectPicker: View {
 
     private var sorted: [Project] {
         filtered.sorted { lhs, rhs in
-            let la = activity[lhs.id], ra = activity[rhs.id]
+            let la = activity[lhs.hopKey], ra = activity[rhs.hopKey]
             let lAtt = la?.attentionCount ?? 0, rAtt = ra?.attentionCount ?? 0
             if lAtt != rAtt { return lAtt > rAtt }
             let lPipes = la?.pipes ?? 0, rPipes = ra?.pipes ?? 0
@@ -47,7 +47,7 @@ struct ProjectPicker: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(sorted) { project in
-                            let summary = activity[project.id]
+                            let summary = activity[project.hopKey]
                             Button { select(project) } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
@@ -57,7 +57,7 @@ struct ProjectPicker: View {
                                             .foregroundStyle(summary?.attentionCount ?? 0 > 0 ? .purple : .secondary)
                                     }
                                     Spacer()
-                                    if project.id == selection { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                                    if project.hopKey == selection { Image(systemName: "checkmark").foregroundStyle(.tint) }
                                 }
                                 .padding(7)
                                 .contentShape(Rectangle())
@@ -105,7 +105,7 @@ struct ReviewTarget: Identifiable {
     let pipeId: String?
     let task: PipeTask
     let members: [PipeMember]
-    var id: Int { task.id }
+    var id: String { task.id }
 }
 
 struct RequestChangesSheet: View {
@@ -125,7 +125,7 @@ struct RequestChangesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Request Changes · #\(target.task.id)").font(.headline)
+                Text("Request Changes · #\(target.task.seq)").font(.headline)
                 Text(target.task.title).font(.callout).foregroundStyle(.secondary).lineLimit(2)
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -188,7 +188,7 @@ enum DeleteConfirmation {
     var title: String {
         switch self {
         case .pipe(let pipe): return "Delete stream \"\(pipe.name)\"?"
-        case .task(let task): return "Delete task #\(task.id)?"
+        case .task(let task): return "Delete task #\(task.seq)?"
         case .clearDone(let pipe): return "Clear \(pipe.done) completed tasks?"
         }
     }
@@ -214,14 +214,14 @@ enum BoardForm: Identifiable {
     case pipe(Project)
     case renamePipe(ProjectPipe)
     case task(Project, [ProjectPipe], String?)
-    case editTask(String?, PipeTask, String)
+    case editTask(PipeTask, String)
 
     var id: String {
         switch self {
-        case .pipe(let project): return "project-" + project.id
+        case .pipe(let project): return "project-" + project.hopKey
         case .renamePipe(let pipe): return "rename-" + pipe.id
-        case .task(let project, _, let pipeId): return "task-\(project.id)-\(pipeId ?? "inbox")"
-        case .editTask(_, let task, _): return "edit-\(task.id)"
+        case .task(let project, _, let pipeId): return "task-\(project.hopKey)-\(pipeId ?? "inbox")"
+        case .editTask(let task, _): return "edit-\(task.id)"
         }
     }
 
@@ -237,12 +237,12 @@ enum BoardForm: Identifiable {
         case .pipe: return "New Stream"
         case .renamePipe: return "Rename Stream"
         case .task: return "New Task"
-        case .editTask(_, let task, _): return task.status == "draft" ? "Edit Draft #\(task.id)" : "Edit Task #\(task.id)"
+        case .editTask(let task, _): return task.status == "draft" ? "Edit Draft #\(task.seq)" : "Edit Task #\(task.seq)"
         }
     }
 
     var requiresBody: Bool {
-        if case .editTask(_, let task, _) = self { return task.status == "queued" }
+        if case .editTask(let task, _) = self { return task.status == "queued" }
         return false
     }
 }
@@ -359,7 +359,7 @@ struct EditorSheet: View {
             switch form {
             case .renamePipe(let pipe): title = pipe.name
             case .task(_, _, let defaultPipeId): selectedPipeId = defaultPipeId ?? ""
-            case .editTask(_, let task, let body): title = task.title; details = body
+            case .editTask(let task, let body): title = task.title; details = body
             default: break
             }
             focused = .title

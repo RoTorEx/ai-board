@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0] - 2026-12-11
+
+- **Universal monotonic RFC 9562 UUIDv7 relational schema (`~/.ai-board/board.db`):**
+  - Replace all prefixed string IDs (`P-...`, `M-...`, `A-...`) and Hop-slug foreign keys (`personal/...`) with immutable, time-ordered RFC 9562 **UUIDv7** primary keys and foreign keys across `projects`, `streams`, `tasks`, `members`, `reports`, and `agent_bindings`.
+  - Add per-project human-readable sequential task numbers (`seq`: `#1`, `#2`, `#3` scoped independently inside each project) alongside each task's immutable UUIDv7 primary key so users can refer to tasks naturally while agents cross-check `#seq`, UUID, and title.
+  - Rename primary AI Board database from `tasks.db` to **`~/.ai-board/board.db`** (`AIFL` schema) and move the legacy tactical terminal board database to **`~/.ai-board/tactical.db`** (`AIBD` schema).
+  - Support universal `target` binding in CLI (`ai-board agent bind --target UUID`) and MCP (`board_session(action="bind", target=UUID)`): passing any Project or Stream UUIDv7 resolves its entity automatically.
+- **Desktop UI improvements (`AI Board.app`):**
+  - Auto-register opened Hop projects in `projects` so **Copy Project ID** always copies a real persistent UUIDv7 (never a mutable Hop slug).
+  - Add a compact **Drag & Drop handle** right next to both **Copy Project ID** (toolbar) and **Copy Stream ID** (stream header) so pure UUIDv7 IDs can be dragged directly into any agent chat or terminal regardless of client.
+  - Display project-level **Orchestrators & Workers** tree across streams (with clickable `#seq` tasks and stream pills), per-project `#seq` labels on task cards, and both `Copy Task #seq` and `Copy Task UUID` context-menu actions.
+
 ## [0.2.3] - 2026-12-11
 
 - Support project-level task creation and stream routing (`project` column + nullable `pipe_id` in `pipe_tasks` with zero-loss automatic migration): create tasks directly in a project's **Project Inbox** before or across streams, distribute or move any non-running task between streams in 1 click (desktop UI, `ai-board agent move`, `ai-board pipe move-task`, and MCP `board_tasks(action="move")`), and keep `#ID`, briefs, and report history intact across moves.

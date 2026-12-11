@@ -22,7 +22,25 @@ final class PipeStoreTests: XCTestCase {
         return hop
     }
 
-    func testPipeTaskLifecycleBindingsAndNativeSnapshot() throws {
+    func testUUIDv7MonotonicOrderAndFormat() {
+        var ids: [String] = []
+        for _ in 0..<500 {
+            let id = UUIDv7.generate()
+            XCTAssertTrue(UUIDv7.isUUID(id), "Invalid UUIDv7: \(id)")
+            XCTAssertEqual(id.count, 36)
+            XCTAssertEqual(id, id.lowercased())
+            let parts = id.split(separator: "-")
+            XCTAssertEqual(parts.count, 5)
+            XCTAssertTrue(parts[2].hasPrefix("7"), "Expected version 7 nibble in \(id)")
+            let variant = parts[3].first!
+            XCTAssertTrue(["8", "9", "a", "b"].contains(variant), "Expected RFC 9562 variant nibble in \(id)")
+            ids.append(id)
+        }
+        XCTAssertEqual(Set(ids).count, 500)
+        XCTAssertEqual(ids, ids.sorted(), "UUIDv7 values must be strictly time-ordered and monotonic")
+    }
+
+    func testStreamTaskLifecycleUniversalBindingsAndSnapshot() throws {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }
         let projDir = tmp.appending(path: "demo-repo")
@@ -31,147 +49,143 @@ final class PipeStoreTests: XCTestCase {
 
         let paths = AIBoardPaths(home: tmp.appending(path: "home"))
         let store = PipeStore(paths: paths)
-        let pipeID = try XCTUnwrap(store.createPipe(project: "personal/demo-repo", name: "Core")["id"] as? String)
+        let projRow = try store.ensureProject(hopKey: "personal/demo-repo", name: "demo-repo", scope: "personal")
+        XCTAssertTrue(UUIDv7.isUUID(projRow.id))
+        // Idempotent ensureProject returns the exact same UUIDv7.
+        XCTAssertEqual(try store.ensureProject(hopKey: "personal/demo-repo").id, projRow.id)
 
-        let orch = try store.bindAgent(
-            pipeSelector: pipeID, role: "orchestrator",
-            vendor: "Claude", sessionName: "Lead", sessionID: "orch-1", hopBinary: hop
+        let streamID = try XCTUnwrap(store.createStream(project: projRow.id, name: "Core", hopBinary: hop)["id"] as? String)
+        XCTAssertTrue(UUIDv7.isUUID(streamID))
+
+        // Universal target binding: passing Project UUID binds a project orchestrator; passing Stream UUID binds a worker (or stream orchestrator).
+        let projOrch = try store.bindAgent(
+            target: projRow.id,
+            vendor: "Claude", sessionName: "PM", sessionID: "orch-proj", hopBinary: hop
         )
+        XCTAssertEqual(projOrch["role"] as? String, "orchestrator")
+        XCTAssertEqual(projOrch["scope"] as? String, "project")
+        XCTAssertEqual(projOrch["project_id"] as? String, projRow.id)
+        let orchHandle = try XCTUnwrap(projOrch["session"] as? String)
+        XCTAssertTrue(UUIDv7.isUUID(orchHandle))
+
         let worker = try store.bindAgent(
-            pipeSelector: pipeID, role: "worker", checkout: projDir,
+            target: streamID, role: "worker", checkout: projDir,
             vendor: "Codex", sessionName: "W1", sessionID: "w1-sid", hopBinary: hop
         )
-        let orchHandle = try XCTUnwrap(orch["session"] as? String)
         let memberID = try XCTUnwrap(worker["member_id"] as? String)
+        XCTAssertTrue(UUIDv7.isUUID(memberID))
 
-        let created1 = try store.enqueue(pipeID: pipeID, title: "Draft task", body: "", request: "k1", draft: true, author: "Claude (Lead) | orch-1")
-        let created2 = try store.enqueue(pipeID: pipeID, title: "Draft task", body: "", request: "k1", draft: true, author: "Claude (Lead) | orch-1")
-        let taskID = try XCTUnwrap(created1["id"] as? Int)
-        XCTAssertEqual(taskID, created2["id"] as? Int)
+        let created1 = try store.createTask(project: projRow.id, streamID: streamID, title: "Draft task", body: "", request: "k1", draft: true, author: "Claude (PM) | orch-proj")
+        let created2 = try store.createTask(project: projRow.id, streamID: streamID, title: "Draft task", body: "", request: "k1", draft: true, author: "Claude (PM) | orch-proj")
+        let taskID = try XCTUnwrap(created1["id"] as? String)
+        XCTAssertTrue(UUIDv7.isUUID(taskID))
+        XCTAssertEqual(created1["seq"] as? Int, 1)
+        XCTAssertEqual(taskID, created2["id"] as? String)
 
-        _ = try store.editTask(pipeID: pipeID, taskID: taskID, title: "Build native Swift core", body: "## Goal\nReplace Python.")
-        _ = try store.setReadiness(pipeID: pipeID, taskID: taskID, ready: true)
+        // Edit via #seq and set readiness via UUIDv7.
+        _ = try store.editTask(taskRef: "#1", title: "Build native Swift core", body: "## Goal\nReplace Python.", projectID: projRow.id)
+        _ = try store.setReadiness(taskRef: taskID, ready: true)
 
-        let claimed = try XCTUnwrap(store.claim(worker: memberID, wait: 0))
+        let claimed = try XCTUnwrap(store.claim(memberID: memberID, wait: 0))
         XCTAssertEqual(claimed.id, taskID)
+        XCTAssertEqual(claimed.seq, 1)
         XCTAssertEqual(claimed.attempt, 1)
+        XCTAssertEqual(claimed.receipt, "\(taskID).1")
 
-        _ = try store.report(worker: memberID, taskID: taskID, attempt: 1, kind: .progress, body: "Built SQLiteConnection")
-        _ = try store.report(worker: memberID, taskID: taskID, attempt: 1, kind: .done, body: "All tests pass", forReview: false)
-        _ = try store.report(worker: memberID, taskID: taskID, attempt: 1, kind: .done, body: "All tests pass", forReview: true)
+        _ = try store.report(memberID: memberID, taskRef: taskID, attempt: 1, kind: .progress, body: "Built SQLiteConnection")
+        _ = try store.report(memberID: memberID, taskRef: "#1", attempt: 1, kind: .done, body: "All tests pass", forReview: false)
+        _ = try store.report(memberID: memberID, taskRef: taskID, attempt: 1, kind: .done, body: "All tests pass", forReview: true)
 
-        let reader = try SQLiteConnection.openQueryOnly(path: paths.tasksDB.path, applicationID: PipeStore.applicationID)
+        let reader = try SQLiteConnection.openQueryOnly(path: paths.boardDB.path, applicationID: PipeStore.applicationID)
         let snap = try store.readSnapshot(reader, selection: BoardSelection(
-            project: "personal/demo-repo", pipe: pipeID, filter: .all, taskLimit: 20, expandedTask: taskID, reportLimit: 10
+            project: "personal/demo-repo", pipe: streamID, filter: .all, taskLimit: 20, expandedTask: taskID, reportLimit: 10
         ))
+        XCTAssertEqual(snap.projectId, projRow.id)
         XCTAssertEqual(snap.pipes.count, 1)
         XCTAssertEqual(snap.pipes[0].waitingReview, 1)
         XCTAssertEqual(snap.attention.first?.id, taskID)
+        XCTAssertEqual(snap.attention.first?.seq, 1)
         XCTAssertEqual(snap.detail?.orchestrators.first?.id, orchHandle)
         XCTAssertEqual(snap.detail?.members.first?.id, memberID)
         XCTAssertEqual(snap.detail?.expanded?.reports.count, 2)
 
-        _ = try store.requestChanges(pipeID: pipeID, taskID: taskID, feedback: "Add WAL stress test", memberID: memberID)
-        let resumed = try XCTUnwrap(store.currentTask(worker: memberID))
+        _ = try store.requestChanges(taskRef: taskID, feedback: "Add WAL stress test", memberID: memberID)
+        let resumed = try XCTUnwrap(store.currentTask(memberID: memberID))
         XCTAssertEqual(resumed.attempt, 2)
         XCTAssertTrue(resumed.body.contains("Add WAL stress test"))
 
-        _ = try store.retry(pipeID: pipeID, taskID: taskID, attempt: 2)
-        _ = try store.setStatus(pipeID: pipeID, taskID: taskID, status: "done")
-        let cleared = try store.clearDone(pipeID: pipeID)
+        _ = try store.retry(streamID: streamID, taskRef: taskID, attempt: 2)
+        _ = try store.setStatus(taskRef: taskID, status: "done")
+        let cleared = try store.clearDone(streamID: streamID)
         XCTAssertEqual(cleared["deleted"] as? Int, 1)
+
+        let rw = try store.connect(initialize: false)
+        XCTAssertTrue(try rw.query("PRAGMA foreign_key_check") { $0.string(0) }.isEmpty)
     }
 
-    func testLegacyDatabaseImportAndSafeBackup() throws {
+    func testPerProjectSequentialNumberingAndStreamDistribution() throws {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }
-        let legacyDir = tmp.appending(path: "legacy-toolbelt")
-        let newHome = tmp.appending(path: "new-home")
-
-        let legacyPaths = AIBoardPaths(home: legacyDir)
-        let legacyPipeStore = PipeStore(paths: legacyPaths)
-        let pipeID = try XCTUnwrap(legacyPipeStore.createPipe(project: "personal/demo", name: "Main")["id"] as? String)
-        _ = try legacyPipeStore.enqueue(pipeID: pipeID, title: "Keep me", body: "Important brief")
-
-        let legacyTactical = TacticalStore(paths: legacyPaths)
-        var req = TacticalUpsertRequest()
-        req.title = "Keep tactical"
-        req.project = "demo"
-        _ = try legacyTactical.save(req, creating: true)
-
-        let newStore = PipeStore(paths: AIBoardPaths(home: newHome))
-        let res = try newStore.importLegacyDatabases(from: legacyDir)
-        let imported = try XCTUnwrap(res["imported"] as? [String])
-        XCTAssertEqual(Set(imported), ["tasks.db", "board.db"])
-
-        let probe = try XCTUnwrap(PipeStore.probeDatabase(at: newHome.appending(path: "tasks.db").path))
-        XCTAssertEqual(probe.pipes, 1)
-        XCTAssertEqual(probe.tasks, 1)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: legacyDir.appending(path: "tasks.db").path))
-    }
-
-    func testProjectLevelTasksAndStreamDistribution() throws {
-        let tmp = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: tmp) }
-        let paths = AIBoardPaths(home: tmp)
+        let projADir = tmp.appending(path: "alpha")
+        let projBDir = tmp.appending(path: "beta")
+        try FileManager.default.createDirectory(at: projADir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: projBDir, withIntermediateDirectories: true)
+        let hop = try makeFakeHop(in: tmp, projects: [
+            ("personal", "alpha", projADir),
+            ("personal", "beta", projBDir)
+        ])
+        let paths = AIBoardPaths(home: tmp.appending(path: "home"))
         let store = PipeStore(paths: paths)
 
-        // 1. Create a project-level task BEFORE any stream exists.
-        let created = try store.createTask(
-            project: "personal/alpha",
-            pipeID: nil,
-            title: "Project inbox idea",
-            body: "## Goal\nBuild stream routing",
-            request: "req-inbox-1",
-            draft: false,
-            author: "User"
-        )
-        let taskID = try XCTUnwrap(created["id"] as? Int)
-        XCTAssertEqual(created["project"] as? String, "personal/alpha")
-        XCTAssertTrue(created["pipe_id"] is NSNull)
+        // 1. Project Alpha gets #1 and #2; Project Beta independently starts at #1!
+        let a1 = try store.createTask(project: "personal/alpha", streamID: nil, title: "Alpha inbox idea", body: "## Goal\nBuild routing", request: "req-1", draft: false, author: "User", hopBinary: hop)
+        let a2 = try store.createTask(project: "personal/alpha", streamID: nil, title: "Alpha second task", body: "Second brief", hopBinary: hop)
+        let b1 = try store.createTask(project: "personal/beta", streamID: nil, title: "Beta first task", body: "Beta brief", hopBinary: hop)
 
-        // Idempotent request replay at project level returns same task ID.
-        let replay = try store.createTask(
-            project: "personal/alpha", pipeID: nil,
-            title: "Project inbox idea", body: "## Goal\nBuild stream routing",
-            request: "req-inbox-1", draft: false, author: "User"
-        )
-        XCTAssertEqual(replay["id"] as? Int, taskID)
+        let taskID = try XCTUnwrap(a1["id"] as? String)
+        let alphaProjID = try XCTUnwrap(a1["project_id"] as? String)
+        XCTAssertEqual(a1["seq"] as? Int, 1)
+        XCTAssertEqual(a2["seq"] as? Int, 2)
+        XCTAssertEqual(b1["seq"] as? Int, 1)
+        XCTAssertTrue(a1["stream_id"] is NSNull)
 
-        // Snapshot shows project active with 1 unassigned Inbox task even with 0 streams.
-        let reader = try SQLiteConnection.openQueryOnly(path: paths.tasksDB.path, applicationID: PipeStore.applicationID)
+        // Idempotent request replay at project level returns same UUIDv7 and #seq.
+        let replay = try store.createTask(project: alphaProjID, streamID: nil, title: "Alpha inbox idea", body: "## Goal\nBuild routing", request: "req-1", draft: false, author: "User")
+        XCTAssertEqual(replay["id"] as? String, taskID)
+        XCTAssertEqual(replay["seq"] as? Int, 1)
+
+        // Snapshot shows project active with 2 unassigned Inbox tasks even with 0 streams.
+        let reader = try SQLiteConnection.openQueryOnly(path: paths.boardDB.path, applicationID: PipeStore.applicationID)
         let inboxSnap = try store.readSnapshot(reader, selection: BoardSelection(
             project: "personal/alpha", pipe: nil, filter: .unassigned, taskLimit: 20, expandedTask: taskID, reportLimit: 10
         ))
-        XCTAssertEqual(inboxSnap.activity["personal/alpha"]?.unassigned, 1)
+        XCTAssertEqual(inboxSnap.activity["personal/alpha"]?.unassigned, 2)
         XCTAssertEqual(inboxSnap.activity["personal/alpha"]?.hasActivity, true)
-        XCTAssertEqual(inboxSnap.projectTasks?.unassignedCount, 1)
-        XCTAssertEqual(inboxSnap.projectTasks?.tasks.first?.id, taskID)
-        XCTAssertEqual(inboxSnap.projectTasks?.expanded?.body, "## Goal\nBuild stream routing")
+        XCTAssertEqual(inboxSnap.projectTasks?.unassignedCount, 2)
+        XCTAssertEqual(inboxSnap.projectTasks?.expanded?.body, "## Goal\nBuild routing")
 
         // Cannot start an unassigned Inbox task directly.
-        XCTAssertThrowsError(try store.setStatus(pipeID: nil, taskID: taskID, status: "running"))
+        XCTAssertThrowsError(try store.setStatus(taskRef: taskID, status: "running"))
 
-        // 2. Create two streams in the same project and one in another project.
-        let streamA = try XCTUnwrap(store.createPipe(project: "personal/alpha", name: "Backend")["id"] as? String)
-        let streamB = try XCTUnwrap(store.createPipe(project: "personal/alpha", name: "UI")["id"] as? String)
-        let otherProjectStream = try XCTUnwrap(store.createPipe(project: "personal/beta", name: "Other")["id"] as? String)
+        // 2. Create two streams in Alpha and one in Beta.
+        let streamA = try XCTUnwrap(store.createStream(project: alphaProjID, name: "Backend", hopBinary: hop)["id"] as? String)
+        let streamB = try XCTUnwrap(store.createStream(project: alphaProjID, name: "UI", hopBinary: hop)["id"] as? String)
+        let otherProjectStream = try XCTUnwrap(store.createStream(project: "personal/beta", name: "Other", hopBinary: hop)["id"] as? String)
 
         // Cross-project move must be rejected.
-        XCTAssertThrowsError(try store.moveTask(taskID: taskID, toPipeID: otherProjectStream))
+        XCTAssertThrowsError(try store.moveTask(taskRef: taskID, toStreamSelector: otherProjectStream))
 
-        // 3. Distribute task from Project Inbox -> Stream A (preserves status = queued).
-        let movedA = try store.moveTask(taskID: taskID, toPipeID: streamA, expectedProject: "personal/alpha")
-        XCTAssertEqual(movedA["pipe_id"] as? String, streamA)
+        // 3. Distribute task from Project Inbox -> Stream A (preserves UUID + #seq + status).
+        let movedA = try store.moveTask(taskRef: taskID, toStreamSelector: streamA, expectedProjectID: alphaProjID)
+        XCTAssertEqual(movedA["stream_id"] as? String, streamA)
         XCTAssertEqual(movedA["status"] as? String, "queued")
 
-        // Worker attached to Stream A can now claim it; moving while running must fail.
-        let db = try store.connect(initialize: false)
-        let invA = try store.invite(pipeID: streamA)
-        let memberA = try store.attachMember(db, invitation: invA, identity: SessionIdentity(vendor: "Codex", sessionName: "W1", sessionID: "sid-w1"))
-        let claimed = try XCTUnwrap(store.claim(worker: memberA))
+        // Bind a worker to Stream A, claim the task; moving while running must fail.
+        let worker = try store.bindAgent(target: streamA, role: "worker", checkout: projADir, vendor: "Codex", sessionName: "W1", sessionID: "sid-w1", hopBinary: hop)
+        let memberA = try XCTUnwrap(worker["member_id"] as? String)
+        let claimed = try XCTUnwrap(store.claim(memberID: memberA))
         XCTAssertEqual(claimed.id, taskID)
-        XCTAssertThrowsError(try store.moveTask(taskID: taskID, toPipeID: streamB))
+        XCTAssertThrowsError(try store.moveTask(taskRef: taskID, toStreamSelector: streamB))
 
         // Project-level snapshot surfaces workers across streams with their nested tasks!
         let projTeamSnap = try store.readSnapshot(reader, selection: BoardSelection(
@@ -180,26 +194,54 @@ final class PipeStoreTests: XCTestCase {
         XCTAssertEqual(projTeamSnap.projectMembers.count, 1)
         XCTAssertEqual(projTeamSnap.projectMembers.first?.pipeName, "Backend")
         XCTAssertEqual(projTeamSnap.projectMembers.first?.tasks.first?.id, taskID)
+        XCTAssertEqual(projTeamSnap.projectMembers.first?.tasks.first?.seq, 1)
 
-        // Report blocked, then move to Stream B -> preserves task #ID and report history!
-        _ = try store.report(worker: memberA, taskID: taskID, attempt: 1, kind: .blocked, body: "Needs UI copy")
-        let movedB = try store.moveTask(taskID: taskID, toPipeID: streamB)
-        XCTAssertEqual(movedB["pipe_id"] as? String, streamB)
+        // Report blocked, then move to Stream B -> preserves UUID + #seq + report history!
+        _ = try store.report(memberID: memberA, taskRef: taskID, attempt: 1, kind: .blocked, body: "Needs UI copy")
+        let movedB = try store.moveTask(taskRef: taskID, toStreamSelector: streamB)
+        XCTAssertEqual(movedB["stream_id"] as? String, streamB)
         XCTAssertEqual(movedB["status"] as? String, "blocked")
 
         let streamBSnap = try store.readSnapshot(reader, selection: BoardSelection(
             project: "personal/alpha", pipe: streamB, filter: .all, taskLimit: 20, expandedTask: taskID, reportLimit: 10
         ))
         XCTAssertEqual(streamBSnap.detail?.tasks.first?.id, taskID)
+        XCTAssertEqual(streamBSnap.detail?.tasks.first?.seq, 1)
         XCTAssertEqual(streamBSnap.detail?.tasks.first?.pipeName, "UI")
         XCTAssertEqual(streamBSnap.detail?.expanded?.reports.count, 1)
 
-        // Return task back to Project Inbox (pipe_id = NULL).
-        let backToInbox = try store.moveTask(taskID: taskID, toPipeID: nil)
-        XCTAssertTrue(backToInbox["pipe_id"] is NSNull)
+        // Return task back to Project Inbox (stream_id = NULL).
+        let backToInbox = try store.moveTask(taskRef: taskID, toStreamSelector: nil)
+        XCTAssertTrue(backToInbox["stream_id"] is NSNull)
         let afterSnap = try store.readSnapshot(reader, selection: BoardSelection(
             project: "personal/alpha", pipe: nil, filter: .unassigned, taskLimit: 20, expandedTask: nil, reportLimit: 10
         ))
-        XCTAssertEqual(afterSnap.projectTasks?.unassignedCount, 1)
+        XCTAssertEqual(afterSnap.projectTasks?.unassignedCount, 2)
+    }
+
+    func testLegacyTacticalDatabaseImportAndSafeBackup() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let legacyDir = tmp.appending(path: "legacy-toolbelt")
+        let newHome = tmp.appending(path: "new-home")
+        try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+
+        // Simulate legacy tactical board.db (AIBD) in ~/.toolbelt/ai-board/board.db
+        let legacyPaths = AIBoardPaths(home: legacyDir, tacticalDBOverride: legacyDir.appending(path: "board.db"))
+        let legacyTactical = TacticalStore(paths: legacyPaths)
+        var req = TacticalUpsertRequest()
+        req.title = "Keep tactical"
+        req.project = "kee"
+        _ = try legacyTactical.save(req, creating: true)
+
+        let newPaths = AIBoardPaths(home: newHome)
+        let newStore = PipeStore(paths: newPaths)
+        let res = try newStore.importLegacyDatabases(from: legacyDir)
+        let imported = try XCTUnwrap(res["imported"] as? [String])
+        XCTAssertEqual(imported, ["tactical.db"])
+
+        let verifiedStore = TacticalStore(paths: newPaths)
+        let rendered = try verifiedStore.render(zoom: "features", project: "kee")
+        XCTAssertTrue(rendered.contains("Keep tactical"))
     }
 }

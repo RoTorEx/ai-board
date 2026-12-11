@@ -61,36 +61,39 @@ public enum DomainValidation {
         return prefix + "..."
     }
 
-    public static func isSessionHandle(_ value: String) -> Bool {
-        guard value.hasPrefix("A-"), value.count == 18 else { return false }
-        let hex = value.dropFirst(2)
-        return hex.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+    public static func isUUID(_ value: String) -> Bool {
+        UUIDv7.isUUID(value)
     }
 }
 
 // MARK: - Value Objects
 
+/// Identifies a specific task attempt: `<task_uuid>.<attempt>` (also parses `<seq>.<attempt>` for CLI ergonomics).
 public struct TaskReceipt: Equatable, Hashable, Sendable, CustomStringConvertible {
-    public let taskID: Int
+    public let taskRef: String
     public let attempt: Int
 
-    public init(taskID: Int, attempt: Int) {
-        self.taskID = taskID
+    public init(taskRef: String, attempt: Int) {
+        self.taskRef = taskRef
         self.attempt = attempt
     }
 
-    public var description: String { "\(taskID).\(attempt)" }
+    public var description: String { "\(taskRef).\(attempt)" }
 
     public static func parse(_ value: String) throws -> TaskReceipt {
-        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 2,
-              let tStr = parts.first, let aStr = parts.last,
-              !tStr.hasPrefix("0"), !aStr.hasPrefix("0"),
-              let taskID = Int(tStr), let attempt = Int(aStr),
-              taskID > 0, attempt > 0 else {
-            throw BoardError(message: "use a TASK.ATTEMPT receipt")
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let dotIdx = trimmed.lastIndex(of: ".") else {
+            throw BoardError(message: "use a TASK_ID.ATTEMPT receipt")
         }
-        return TaskReceipt(taskID: taskID, attempt: attempt)
+        let ref = String(trimmed[..<dotIdx]).trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        let aStr = String(trimmed[trimmed.index(after: dotIdx)...])
+        guard !ref.isEmpty, !aStr.hasPrefix("0"), let attempt = Int(aStr), attempt > 0 else {
+            throw BoardError(message: "use a TASK_ID.ATTEMPT receipt")
+        }
+        if UUIDv7.isUUID(ref) || (Int(ref).map({ $0 > 0 }) ?? false) {
+            return TaskReceipt(taskRef: ref.lowercased(), attempt: attempt)
+        }
+        throw BoardError(message: "use a TASK_ID.ATTEMPT receipt")
     }
 }
 
@@ -147,19 +150,25 @@ public enum TaskStatus: String, CaseIterable, Codable, Sendable {
 // MARK: - Projects & Environment Entities
 
 public struct Project: Codable, Identifiable, Equatable, Sendable {
+    /// Hop project key (e.g. `personal/tracker`), used to match Hop catalog entries.
     public let id: String
+    /// Persistent UUIDv7 primary key from `projects.id` once registered in `board.db`.
+    public let uuid: String?
     public let name: String
     public let scope: String
     public let path: String?
     public let available: Bool
 
-    public init(id: String, name: String, scope: String, path: String?, available: Bool) {
+    public init(id: String, uuid: String? = nil, name: String, scope: String, path: String?, available: Bool) {
         self.id = id
+        self.uuid = uuid
         self.name = name
         self.scope = scope
         self.path = path
         self.available = available
     }
+
+    public var hopKey: String { id }
 }
 
 public struct ProjectCatalog: Codable, Equatable, Sendable {
@@ -173,15 +182,17 @@ public struct ProjectCatalog: Codable, Equatable, Sendable {
 }
 
 public struct DatabaseProbe: Equatable, Sendable {
-    public let pipes: Int
+    public let streams: Int
     public let tasks: Int
     public let attention: Int
 
-    public init(pipes: Int, tasks: Int, attention: Int) {
-        self.pipes = pipes
+    public init(streams: Int, tasks: Int, attention: Int) {
+        self.streams = streams
         self.tasks = tasks
         self.attention = attention
     }
+
+    public var pipes: Int { streams }
 }
 
 public struct DiscoveredDatabase: Identifiable, Equatable, Sendable {
@@ -215,7 +226,7 @@ public struct DiscoveredDatabase: Identifiable, Equatable, Sendable {
 
     public var summary: String {
         if !exists { return "Not initialized yet" }
-        var parts = ["\(pipes) \(pipes == 1 ? "pipe" : "pipes")", "\(tasks) \(tasks == 1 ? "task" : "tasks")"]
+        var parts = ["\(pipes) \(pipes == 1 ? "stream" : "streams")", "\(tasks) \(tasks == 1 ? "task" : "tasks")"]
         if attention > 0 { parts.append("\(attention) attention") }
         return parts.joined(separator: " · ")
     }
@@ -246,9 +257,10 @@ public struct CLIInstallation: Equatable, Sendable {
     }
 }
 
-// MARK: - Pipe, Task & Roster Entities
+// MARK: - Stream, Task & Roster Entities
 
 public struct ProjectActivity: Equatable, Sendable {
+    public let projectId: String?
     public let pipes: Int
     public let waitingReview: Int
     public let blocked: Int
@@ -259,9 +271,10 @@ public struct ProjectActivity: Equatable, Sendable {
     public let done: Int
 
     public init(
-        pipes: Int, waitingReview: Int, blocked: Int, running: Int, queued: Int, drafts: Int,
+        projectId: String? = nil, pipes: Int, waitingReview: Int, blocked: Int, running: Int, queued: Int, drafts: Int,
         unassigned: Int = 0, done: Int = 0
     ) {
+        self.projectId = projectId
         self.pipes = pipes
         self.waitingReview = waitingReview
         self.blocked = blocked
@@ -279,16 +292,20 @@ public struct ProjectActivity: Equatable, Sendable {
 }
 
 public struct AttentionItem: Identifiable, Equatable, Sendable {
-    public let id: Int
+    public let id: String
+    public let seq: Int
     public let project: String
+    public let projectId: String
     public let pipeId: String?
     public let pipeName: String
     public let title: String
     public let status: String
 
-    public init(id: Int, project: String, pipeId: String?, pipeName: String, title: String, status: String) {
+    public init(id: String, seq: Int, project: String, projectId: String, pipeId: String?, pipeName: String, title: String, status: String) {
         self.id = id
+        self.seq = seq
         self.project = project
+        self.projectId = projectId
         self.pipeId = pipeId
         self.pipeName = pipeName
         self.title = title
@@ -303,9 +320,11 @@ public enum PipeAttentionKind: Equatable, Sendable {
 }
 
 public struct ProjectPipe: Identifiable, Equatable, Sendable {
+    /// Stream UUIDv7 primary key.
     public let id: String
     public let name: String
     public let project: String
+    public let projectId: String
     public let drafts: Int
     public let queued: Int
     public let running: Int
@@ -319,13 +338,15 @@ public struct ProjectPipe: Identifiable, Equatable, Sendable {
     public let waitingAgents: Int
 
     public init(
-        id: String, name: String, project: String = "", drafts: Int, queued: Int, running: Int,
+        id: String, name: String, project: String = "", projectId: String = "",
+        drafts: Int, queued: Int, running: Int,
         waitingReview: Int, review: Int, blocked: Int, done: Int, attachedAt: String?,
         waiting: Bool, activeAgents: Int, waitingAgents: Int
     ) {
         self.id = id
         self.name = name
         self.project = project
+        self.projectId = projectId
         self.drafts = drafts
         self.queued = queued
         self.running = running
@@ -380,7 +401,10 @@ public struct ProjectPipe: Identifiable, Equatable, Sendable {
 }
 
 public struct PipeTask: Identifiable, Equatable, Sendable {
-    public let id: Int
+    /// Immutable UUIDv7 primary key.
+    public let id: String
+    /// Per-project human-readable sequential index (`#1`, `#2`, `#3` ...).
+    public let seq: Int
     public let title: String
     public let status: String
     public let attempt: Int
@@ -392,13 +416,15 @@ public struct PipeTask: Identifiable, Equatable, Sendable {
     public let pipeId: String?
     public let pipeName: String?
     public let project: String?
+    public let projectId: String?
 
     public init(
-        id: Int, title: String, status: String, attempt: Int, createdAt: Date?,
+        id: String, seq: Int, title: String, status: String, attempt: Int, createdAt: Date?,
         createdBy: String?, agentId: String?, agent: String?, reportCount: Int,
-        pipeId: String? = nil, pipeName: String? = nil, project: String? = nil
+        pipeId: String? = nil, pipeName: String? = nil, project: String? = nil, projectId: String? = nil
     ) {
         self.id = id
+        self.seq = seq
         self.title = title
         self.status = status
         self.attempt = attempt
@@ -410,6 +436,7 @@ public struct PipeTask: Identifiable, Equatable, Sendable {
         self.pipeId = pipeId
         self.pipeName = pipeName
         self.project = project
+        self.projectId = projectId
     }
 
     public var statusLabel: String {
@@ -422,13 +449,13 @@ public struct PipeTask: Identifiable, Equatable, Sendable {
     }
 
     public var detailLine: String {
-        let label = "#\(id)"
+        let label = "#\(seq)"
         return attempt > 1 ? "\(label) · Attempt \(attempt)" : label
     }
 
     public var agentLabel: String {
         if let agent { return agent }
-        if status == "running" { return "Classic worker" }
+        if status == "running" { return "Active worker" }
         return attempt > 0 && status != "queued" && status != "draft" ? "Session unavailable" : "Unassigned"
     }
 
@@ -439,12 +466,14 @@ public struct PipeTask: Identifiable, Equatable, Sendable {
 }
 
 public struct MemberTask: Identifiable, Equatable, Sendable {
-    public let id: Int
+    public let id: String
+    public let seq: Int
     public let title: String
     public let status: String
 
-    public init(id: Int, title: String, status: String) {
+    public init(id: String, seq: Int, title: String, status: String) {
         self.id = id
+        self.seq = seq
         self.title = title
         self.status = status
     }
@@ -495,7 +524,8 @@ public struct PipeMember: Identifiable, Equatable, Sendable {
     public let pipeName: String?
     public let busy: Bool
     public let waiting: Bool
-    public let currentTaskId: Int?
+    public let currentTaskId: String?
+    public let currentTaskSeq: Int?
     public let currentTaskTitle: String?
     public let tasks: [MemberTask]
     public let liveState: WorkerLiveState
@@ -506,7 +536,7 @@ public struct PipeMember: Identifiable, Equatable, Sendable {
     public init(
         id: String, label: String, vendor: String, sessionName: String, sessionId: String,
         pipeId: String? = nil, pipeName: String? = nil,
-        busy: Bool, waiting: Bool, currentTaskId: Int?, currentTaskTitle: String?,
+        busy: Bool, waiting: Bool, currentTaskId: String?, currentTaskSeq: Int? = nil, currentTaskTitle: String?,
         tasks: [MemberTask], liveState: WorkerLiveState = .unknown, activeTool: String? = nil,
         lastActivityAt: Date? = nil, thoughts: [WorkerThought] = []
     ) {
@@ -520,6 +550,7 @@ public struct PipeMember: Identifiable, Equatable, Sendable {
         self.busy = busy
         self.waiting = waiting
         self.currentTaskId = currentTaskId
+        self.currentTaskSeq = currentTaskSeq
         self.currentTaskTitle = currentTaskTitle
         self.tasks = tasks
         self.liveState = liveState
@@ -551,8 +582,10 @@ public struct PipeMember: Identifiable, Equatable, Sendable {
 }
 
 public struct PipeReport: Identifiable, Equatable, Sendable {
-    public let id: Int
-    public let taskId: Int
+    public let id: String
+    public let cursor: Int
+    public let taskId: String
+    public let taskSeq: Int
     public let title: String
     public let body: String
     public let kind: String
@@ -560,9 +593,14 @@ public struct PipeReport: Identifiable, Equatable, Sendable {
     public let at: Date
     public let atRaw: String
 
-    public init(id: Int, taskId: Int, title: String = "", body: String, kind: String, attempt: Int, at: Date, atRaw: String = "") {
+    public init(
+        id: String, cursor: Int = 0, taskId: String, taskSeq: Int = 0, title: String = "",
+        body: String, kind: String, attempt: Int, at: Date, atRaw: String = ""
+    ) {
         self.id = id
+        self.cursor = cursor
         self.taskId = taskId
+        self.taskSeq = taskSeq
         self.title = title
         self.body = body
         self.kind = kind
@@ -572,7 +610,7 @@ public struct PipeReport: Identifiable, Equatable, Sendable {
     }
 
     public var statusLine: String {
-        let label = "#\(taskId) · \(kind.capitalized)"
+        let label = "#\(taskSeq) · \(kind.capitalized)"
         let timestamp = at.formatted(date: .omitted, time: .shortened)
         return attempt > 1 ? "\(label) · Attempt \(attempt) · \(timestamp)" : "\(label) · \(timestamp)"
     }
@@ -590,7 +628,7 @@ public enum TaskFilter: String, Hashable, CaseIterable, Sendable {
     public var sqlClause: String? {
         switch self {
         case .all: return nil
-        case .unassigned: return "t.pipe_id IS NULL"
+        case .unassigned: return "t.stream_id IS NULL"
         case .needsReview: return "t.status IN ('waiting_review','review')"
         case .ready: return "t.status='queued'"
         case .inProgress: return "t.status IN ('running','blocked')"
@@ -618,12 +656,12 @@ public struct BoardSelection: Equatable, Sendable {
     public let filter: TaskFilter
     public let search: String
     public let taskLimit: Int
-    public let expandedTask: Int?
+    public let expandedTask: String?
     public let reportLimit: Int
 
     public init(
         project: String?, pipe: String?, filter: TaskFilter, search: String = "",
-        taskLimit: Int, expandedTask: Int?, reportLimit: Int
+        taskLimit: Int, expandedTask: String?, reportLimit: Int
     ) {
         self.project = project
         self.pipe = pipe
@@ -636,12 +674,12 @@ public struct BoardSelection: Equatable, Sendable {
 }
 
 public struct TaskContent: Equatable, Sendable {
-    public let id: Int
+    public let id: String
     public let body: String
     public let reports: [PipeReport]
     public let hasEarlierReports: Bool
 
-    public init(id: Int, body: String, reports: [PipeReport], hasEarlierReports: Bool) {
+    public init(id: String, body: String, reports: [PipeReport], hasEarlierReports: Bool) {
         self.id = id
         self.body = body
         self.reports = reports
@@ -651,7 +689,6 @@ public struct TaskContent: Equatable, Sendable {
 
 public struct PipeDetail: Equatable, Sendable {
     public let id: String
-    public let worker: String
     public let filter: TaskFilter
     public let search: String
     public let tasks: [PipeTask]
@@ -661,11 +698,10 @@ public struct PipeDetail: Equatable, Sendable {
     public let expanded: TaskContent?
 
     public init(
-        id: String, worker: String, filter: TaskFilter, search: String, tasks: [PipeTask],
+        id: String, filter: TaskFilter, search: String, tasks: [PipeTask],
         hasMoreTasks: Bool, orchestrators: [PipeOrchestrator], members: [PipeMember], expanded: TaskContent?
     ) {
         self.id = id
-        self.worker = worker
         self.filter = filter
         self.search = search
         self.tasks = tasks
@@ -678,6 +714,7 @@ public struct PipeDetail: Equatable, Sendable {
 
 public struct ProjectTaskDetail: Equatable, Sendable {
     public let project: String
+    public let projectId: String?
     public let filter: TaskFilter
     public let search: String
     public let tasks: [PipeTask]
@@ -692,11 +729,12 @@ public struct ProjectTaskDetail: Equatable, Sendable {
     public let expanded: TaskContent?
 
     public init(
-        project: String, filter: TaskFilter, search: String, tasks: [PipeTask], hasMoreTasks: Bool,
+        project: String, projectId: String? = nil, filter: TaskFilter, search: String, tasks: [PipeTask], hasMoreTasks: Bool,
         unassignedCount: Int, reviewCount: Int, queuedCount: Int, activeCount: Int,
         draftsCount: Int, doneCount: Int, totalCount: Int, expanded: TaskContent?
     ) {
         self.project = project
+        self.projectId = projectId
         self.filter = filter
         self.search = search
         self.tasks = tasks
@@ -713,6 +751,7 @@ public struct ProjectTaskDetail: Equatable, Sendable {
 }
 
 public struct ProjectSnapshot: Equatable, Sendable {
+    public let projectId: String?
     public let pipes: [ProjectPipe]
     public let detail: PipeDetail?
     public let projectTasks: ProjectTaskDetail?
@@ -722,10 +761,11 @@ public struct ProjectSnapshot: Equatable, Sendable {
     public let attention: [AttentionItem]
 
     public init(
-        pipes: [ProjectPipe], detail: PipeDetail?, projectTasks: ProjectTaskDetail? = nil,
+        projectId: String? = nil, pipes: [ProjectPipe], detail: PipeDetail?, projectTasks: ProjectTaskDetail? = nil,
         projectOrchestrators: [PipeOrchestrator], projectMembers: [PipeMember] = [],
         activity: [String: ProjectActivity], attention: [AttentionItem]
     ) {
+        self.projectId = projectId
         self.pipes = pipes
         self.detail = detail
         self.projectTasks = projectTasks
@@ -735,12 +775,13 @@ public struct ProjectSnapshot: Equatable, Sendable {
         self.attention = attention
     }
 
-    public static let empty = ProjectSnapshot(pipes: [], detail: nil, projectTasks: nil, projectOrchestrators: [], projectMembers: [], activity: [:], attention: [])
+    public static let empty = ProjectSnapshot(projectId: nil, pipes: [], detail: nil, projectTasks: nil, projectOrchestrators: [], projectMembers: [], activity: [:], attention: [])
 }
 
 public struct ClaimedTaskRecord: Equatable, Sendable {
-    public let id: Int
-    public let pipeID: String
+    public let id: String
+    public let seq: Int
+    public let streamID: String
     public let title: String
     public let body: String
     public let status: String
@@ -750,11 +791,12 @@ public struct ClaimedTaskRecord: Equatable, Sendable {
     public let memberID: String?
 
     public init(
-        id: Int, pipeID: String, title: String, body: String, status: String,
+        id: String, seq: Int, streamID: String, title: String, body: String, status: String,
         attempt: Int, queuedAt: String, claimedAt: String?, memberID: String?
     ) {
         self.id = id
-        self.pipeID = pipeID
+        self.seq = seq
+        self.streamID = streamID
         self.title = title
         self.body = body
         self.status = status
@@ -769,10 +811,11 @@ public struct ClaimedTaskRecord: Equatable, Sendable {
 
 public struct AgentBindingScope: Codable, Equatable, Sendable {
     public var database: [Int]
+    public var projectID: String
     public var project: String
     public var role: String?
-    public var pipe: String?
-    public var worker: String?
+    public var streamID: String?
+    public var memberID: String?
     public var checkout: String?
     public var checkoutID: [Int]?
     public var gitRoot: String?
@@ -784,7 +827,10 @@ public struct AgentBindingScope: Codable, Equatable, Sendable {
     public var detachedAt: String?
 
     enum CodingKeys: String, CodingKey {
-        case database, project, role, pipe, worker, checkout, author, vendor
+        case database, project, role, checkout, author, vendor
+        case projectID = "project_id"
+        case streamID = "stream_id"
+        case memberID = "member_id"
         case checkoutID = "checkout_id"
         case gitRoot = "git_root"
         case sessionName = "session_name"
@@ -794,17 +840,18 @@ public struct AgentBindingScope: Codable, Equatable, Sendable {
     }
 
     public init(
-        database: [Int], project: String, role: String? = nil, pipe: String? = nil,
-        worker: String? = nil, checkout: String? = nil, checkoutID: [Int]? = nil,
+        database: [Int], projectID: String, project: String, role: String? = nil, streamID: String? = nil,
+        memberID: String? = nil, checkout: String? = nil, checkoutID: [Int]? = nil,
         gitRoot: String? = nil, author: String? = nil, vendor: String? = nil,
         sessionName: String? = nil, sessionID: String? = nil, attachedAt: String? = nil,
         detachedAt: String? = nil
     ) {
         self.database = database
+        self.projectID = projectID
         self.project = project
         self.role = role
-        self.pipe = pipe
-        self.worker = worker
+        self.streamID = streamID
+        self.memberID = memberID
         self.checkout = checkout
         self.checkoutID = checkoutID
         self.gitRoot = gitRoot
@@ -816,5 +863,5 @@ public struct AgentBindingScope: Codable, Equatable, Sendable {
         self.detachedAt = detachedAt
     }
 
-    public var isWorker: Bool { worker != nil }
+    public var isWorker: Bool { memberID != nil }
 }

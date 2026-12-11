@@ -4,11 +4,12 @@ import Foundation
 /// Mirrors the Voxray single-home standard (`~/.ai-board/`, overridable via `AI_BOARD_HOME`).
 public struct AIBoardPaths: Sendable, Equatable {
     public let home: URL
-    public let tasksDBOverride: URL?
+    public let boardDBOverride: URL?
     public let tacticalDBOverride: URL?
 
     public init(
         home: URL? = nil,
+        boardDBOverride: URL? = nil,
         tasksDBOverride: URL? = nil,
         tacticalDBOverride: URL? = nil
     ) {
@@ -21,29 +22,33 @@ public struct AIBoardPaths: Sendable, Equatable {
             self.home = FileManager.default.homeDirectoryForCurrentUser
                 .appending(path: ".ai-board", directoryHint: .isDirectory).standardizedFileURL
         }
-        self.tasksDBOverride = tasksDBOverride?.standardizedFileURL
+        self.boardDBOverride = (boardDBOverride ?? tasksDBOverride)?.standardizedFileURL
         self.tacticalDBOverride = tacticalDBOverride?.standardizedFileURL
     }
 
-    public var tasksDB: URL {
-        if let tasksDBOverride { return tasksDBOverride }
+    /// Primary AI Board database (`~/.ai-board/board.db`).
+    public var boardDB: URL {
+        if let boardDBOverride { return boardDBOverride }
         let env = ProcessInfo.processInfo.environment
-        if let raw = env["AI_BOARD_TASKS_DB"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            return Self.standardize(raw)
+        for key in ["AI_BOARD_DB", "AI_BOARD_FLOW_DB", "AI_BOARD_TASKS_DB", "AI_BOARD_PIPE_DB"] {
+            if let raw = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                return Self.standardize(raw)
+            }
         }
-        if let raw = env["AI_BOARD_PIPE_DB"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            return Self.standardize(raw)
-        }
-        return home.appending(path: "tasks.db")
+        return home.appending(path: "board.db")
     }
 
+    /// Backwards-compatible property alias pointing to `boardDB`.
+    public var tasksDB: URL { boardDB }
+
+    /// Legacy terminal tactical board database (`~/.ai-board/tactical.db`).
     public var tacticalDB: URL {
         if let tacticalDBOverride { return tacticalDBOverride }
-        if let raw = ProcessInfo.processInfo.environment["AI_BOARD_DB"]?
+        if let raw = ProcessInfo.processInfo.environment["AI_BOARD_TACTICAL_DB"]?
             .trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             return Self.standardize(raw)
         }
-        return home.appending(path: "board.db")
+        return home.appending(path: "tactical.db")
     }
 
     public var configFile: URL { home.appending(path: "config.json") }
@@ -80,15 +85,14 @@ public struct AIBoardPaths: Sendable, Equatable {
         if let idx = arguments.firstIndex(of: "--db"), idx + 1 < arguments.count {
             return standardize(arguments[idx + 1])
         }
-        if let idx = arguments.firstIndex(of: "--tasks-db"), idx + 1 < arguments.count {
+        if let idx = arguments.firstIndex(of: "--board-db"), idx + 1 < arguments.count {
             return standardize(arguments[idx + 1])
         }
         let env = ProcessInfo.processInfo.environment
-        if let raw = env["AI_BOARD_TASKS_DB"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            return standardize(raw)
-        }
-        if let raw = env["AI_BOARD_PIPE_DB"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            return standardize(raw)
+        for key in ["AI_BOARD_DB", "AI_BOARD_FLOW_DB", "AI_BOARD_TASKS_DB", "AI_BOARD_PIPE_DB"] {
+            if let raw = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                return standardize(raw)
+            }
         }
         return nil
     }
