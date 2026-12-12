@@ -352,35 +352,29 @@ public final class WorkerTelemetryService: @unchecked Sendable {
            let mID = bound.memberID {
             member = try db.query("\(selectPrefix) WHERE m.id=?", [.text(mID)], map: mapRow).first
         }
-        // 3. Task UUID or per-project #seq lookup
+        // 3. Task UUID or project-scoped task key / number. A client session
+        // can also look like a key, so keep the external ID fallback on a miss.
         if member == nil {
-            let trimmedNum = target.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-            if UUIDv7.isUUID(target) || (Int(trimmedNum).map({ $0 > 0 }) ?? false) {
-                let taskInfo: (memberID: String?, streamID: String?, projectID: String)?
-                if UUIDv7.isUUID(target) {
-                    taskInfo = try db.query(
-                        "SELECT member_id, stream_id, project_id FROM tasks WHERE id=?",
-                        [.text(target.lowercased())],
-                        map: { ($0.text(0), $0.text(1), $0.string(2)) }
-                    ).first
-                } else if let seq = Int(trimmedNum), let scope {
-                    taskInfo = try db.query(
-                        "SELECT member_id, stream_id, project_id FROM tasks WHERE project_id=? AND seq=?",
-                        [.text(scope.projectID), .integer(seq)],
-                        map: { ($0.text(0), $0.text(1), $0.string(2)) }
-                    ).first
-                } else {
-                    taskInfo = nil
+            let taskID: String?
+            if UUIDv7.isUUID(target) {
+                taskID = target.lowercased()
+            } else if let scope {
+                taskID = try? PipeStore(paths: paths).resolveTaskID(db, ref: target, projectID: scope.projectID).id
+            } else {
+                taskID = nil
+            }
+            if let taskID, let taskInfo = try db.query(
+                "SELECT member_id, stream_id, project_id FROM tasks WHERE id=?",
+                [.text(taskID)],
+                map: { (memberID: $0.text(0), streamID: $0.text(1), projectID: $0.string(2)) }
+            ).first {
+                if let scope, taskInfo.projectID != scope.projectID || (scope.streamID != nil && taskInfo.streamID != scope.streamID) {
+                    throw BoardError(message: "that task is outside this agent binding")
                 }
-                if let taskInfo {
-                    if let scope, taskInfo.projectID != scope.projectID || (scope.streamID != nil && taskInfo.streamID != scope.streamID) {
-                        throw BoardError(message: "that task is outside this agent binding")
-                    }
-                    guard let mID = taskInfo.memberID else {
-                        throw BoardError(message: "task '\(target)' is not assigned to a worker")
-                    }
-                    member = try db.query("\(selectPrefix) WHERE m.id=?", [.text(mID)], map: mapRow).first
+                guard let mID = taskInfo.memberID else {
+                    throw BoardError(message: "task '\(target)' is not assigned to a worker")
                 }
+                member = try db.query("\(selectPrefix) WHERE m.id=?", [.text(mID)], map: mapRow).first
             }
         }
         // 4. External client session_id lookup

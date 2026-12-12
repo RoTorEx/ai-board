@@ -93,6 +93,9 @@ public struct TaskReceipt: Equatable, Hashable, Sendable, CustomStringConvertibl
         if UUIDv7.isUUID(ref) || (Int(ref).map({ $0 > 0 }) ?? false) {
             return TaskReceipt(taskRef: ref.lowercased(), attempt: attempt)
         }
+        if let key = TaskPrefix.parseKey(ref) {
+            return TaskReceipt(taskRef: "\(key.prefix)-\(key.seq)", attempt: attempt)
+        }
         throw BoardError(message: "use a TASK_ID.ATTEMPT receipt")
     }
 }
@@ -149,15 +152,48 @@ public enum TaskStatus: String, CaseIterable, Codable, Sendable {
 
 // MARK: - Projects & Environment Entities
 
+public enum TaskPrefix {
+    public static func suggested(for name: String) -> String {
+        let letters = name.split { !$0.isLetter }.flatMap { word -> [Character] in
+            let chars = Array(word)
+            return chars.indices.compactMap { i in
+                if i == 0 { return chars[i] }
+                // Split camel case and acronym boundaries, e.g. CloudSync and AIBoard.
+                guard chars[i].isUppercase,
+                      chars[i - 1].isLowercase || (i + 1 < chars.count && chars[i + 1].isLowercase)
+                else { return nil }
+                return chars[i]
+            }
+        }
+        return letters.isEmpty ? "T" : String(letters).uppercased().precomposedStringWithCanonicalMapping
+    }
+
+    public static func normalized(_ raw: String) throws -> String {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().precomposedStringWithCanonicalMapping
+        guard value.first?.isLetter == true, value.allSatisfy({ $0.isLetter || $0.isNumber }) else {
+            throw BoardError(message: "Start the prefix with a letter and use only letters and numbers.")
+        }
+        return value
+    }
+
+    static func parseKey(_ text: String) -> (prefix: String, seq: Int)? {
+        let parts = text.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2, let prefix = try? normalized(String(parts[0])),
+              let seq = Int(parts[1]), seq > 0, String(seq) == parts[1] else { return nil }
+        return (prefix, seq)
+    }
+}
+
 public struct Project: Codable, Identifiable, Equatable, Sendable {
     public let id: String
     public let key: String
     public let name: String
     public let scope: String
+    public let taskPrefix: String
 
     public var json: [String: String] {
         // Preserve the original output field for existing CLI consumers.
-        ["id": id, "key": key, "hop_key": key, "name": name, "scope": scope]
+        ["id": id, "key": key, "hop_key": key, "name": name, "scope": scope, "task_prefix": taskPrefix]
     }
 }
 
@@ -274,6 +310,7 @@ public struct ProjectActivity: Equatable, Sendable {
 public struct AttentionItem: Identifiable, Equatable, Sendable {
     public let id: String
     public let seq: Int
+    public let taskKey: String
     public let project: String
     public let projectId: String
     public let pipeId: String?
@@ -281,9 +318,10 @@ public struct AttentionItem: Identifiable, Equatable, Sendable {
     public let title: String
     public let status: String
 
-    public init(id: String, seq: Int, project: String, projectId: String, pipeId: String?, pipeName: String, title: String, status: String) {
+    public init(id: String, seq: Int, taskKey: String? = nil, project: String, projectId: String, pipeId: String?, pipeName: String, title: String, status: String) {
         self.id = id
         self.seq = seq
+        self.taskKey = taskKey ?? "#\(seq)"
         self.project = project
         self.projectId = projectId
         self.pipeId = pipeId
@@ -385,6 +423,7 @@ public struct PipeTask: Identifiable, Equatable, Sendable {
     public let id: String
     /// Per-project human-readable sequential index (`#1`, `#2`, `#3` ...).
     public let seq: Int
+    public let taskKey: String
     public let title: String
     public let status: String
     public let attempt: Int
@@ -399,12 +438,13 @@ public struct PipeTask: Identifiable, Equatable, Sendable {
     public let projectId: String?
 
     public init(
-        id: String, seq: Int, title: String, status: String, attempt: Int, createdAt: Date?,
+        id: String, seq: Int, taskKey: String? = nil, title: String, status: String, attempt: Int, createdAt: Date?,
         createdBy: String?, agentId: String?, agent: String?, reportCount: Int,
         pipeId: String? = nil, pipeName: String? = nil, project: String? = nil, projectId: String? = nil
     ) {
         self.id = id
         self.seq = seq
+        self.taskKey = taskKey ?? "#\(seq)"
         self.title = title
         self.status = status
         self.attempt = attempt
@@ -429,8 +469,7 @@ public struct PipeTask: Identifiable, Equatable, Sendable {
     }
 
     public var detailLine: String {
-        let label = "#\(seq)"
-        return attempt > 1 ? "\(label) · Attempt \(attempt)" : label
+        attempt > 1 ? "\(taskKey) · Attempt \(attempt)" : taskKey
     }
 
     public var agentLabel: String {
@@ -448,12 +487,14 @@ public struct PipeTask: Identifiable, Equatable, Sendable {
 public struct MemberTask: Identifiable, Equatable, Sendable {
     public let id: String
     public let seq: Int
+    public let taskKey: String
     public let title: String
     public let status: String
 
-    public init(id: String, seq: Int, title: String, status: String) {
+    public init(id: String, seq: Int, taskKey: String? = nil, title: String, status: String) {
         self.id = id
         self.seq = seq
+        self.taskKey = taskKey ?? "#\(seq)"
         self.title = title
         self.status = status
     }
@@ -763,6 +804,7 @@ public struct ProjectSnapshot: Equatable, Sendable {
 public struct ClaimedTaskRecord: Equatable, Sendable {
     public let id: String
     public let seq: Int
+    public let taskKey: String
     public let streamID: String
     public let title: String
     public let body: String
@@ -773,11 +815,12 @@ public struct ClaimedTaskRecord: Equatable, Sendable {
     public let memberID: String?
 
     public init(
-        id: String, seq: Int, streamID: String, title: String, body: String, status: String,
+        id: String, seq: Int, taskKey: String? = nil, streamID: String, title: String, body: String, status: String,
         attempt: Int, queuedAt: String, claimedAt: String?, memberID: String?
     ) {
         self.id = id
         self.seq = seq
+        self.taskKey = taskKey ?? "#\(seq)"
         self.streamID = streamID
         self.title = title
         self.body = body

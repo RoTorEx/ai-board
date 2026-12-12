@@ -249,7 +249,7 @@ struct AIBoardCLI {
             do {
                 if let task = try store.claim(memberID: memberID, wait: wait, taskRef: ref) {
                     emitJSON([
-                        "id": task.id, "seq": task.seq, "receipt": task.receipt,
+                        "id": task.id, "seq": task.seq, "task_key": task.taskKey, "receipt": task.receipt,
                         "title": task.title, "body": task.body
                     ])
                 } else {
@@ -265,7 +265,7 @@ struct AIBoardCLI {
             let memberID = try store.validateWorkerBinding(db, scope: scope)
             if let task = try store.currentTask(memberID: memberID) {
                 emitJSON([
-                    "id": task.id, "seq": task.seq, "receipt": task.receipt,
+                    "id": task.id, "seq": task.seq, "task_key": task.taskKey, "receipt": task.receipt,
                     "title": task.title, "body": task.body
                 ])
             } else {
@@ -501,9 +501,9 @@ struct AIBoardCLI {
             emitJSON(["projects": try store.projects().map(\.json)])
 
         case "create-project":
-            let f = try parseFlags(rest)
-            guard f.positionals.count == 1 else { throw BoardError(message: "use: stream create-project NAME") }
-            emitJSON(try store.createProject(name: f.positionals[0]).json)
+            let f = try parseFlags(rest, valueFlags: ["--task-prefix"])
+            guard f.positionals.count == 1 else { throw BoardError(message: "use: stream create-project NAME [--task-prefix PREFIX]") }
+            emitJSON(try store.createProject(name: f.positionals[0], taskPrefix: f.values["--task-prefix"]).json)
 
         case "ensure-project":
             let f = try parseFlags(rest, valueFlags: ["--name", "--scope"])
@@ -650,7 +650,7 @@ struct AIBoardCLI {
             let wait = try doubleFlag(f.values["--wait"], default: 0, name: "--wait")
             if let task = try store.claim(memberID: memberID, wait: wait) {
                 emitJSON([
-                    "id": task.id, "seq": task.seq, "stream_id": task.streamID, "title": task.title,
+                    "id": task.id, "seq": task.seq, "task_key": task.taskKey, "stream_id": task.streamID, "title": task.title,
                     "body": task.body, "status": task.status, "attempt": task.attempt,
                     "queued_at": task.queuedAt, "claimed_at": (task.claimedAt as Any?) ?? NSNull(),
                     "member_id": (task.memberID as Any?) ?? NSNull()
@@ -663,7 +663,7 @@ struct AIBoardCLI {
             guard let memberID = rest.first else { throw BoardError(message: "use: stream current MEMBER_UUID") }
             if let task = try store.currentTask(memberID: memberID) {
                 emitJSON([
-                    "id": task.id, "seq": task.seq, "stream_id": task.streamID, "title": task.title,
+                    "id": task.id, "seq": task.seq, "task_key": task.taskKey, "stream_id": task.streamID, "title": task.title,
                     "body": task.body, "status": task.status, "attempt": task.attempt,
                     "queued_at": task.queuedAt, "claimed_at": (task.claimedAt as Any?) ?? NSNull(),
                     "member_id": (task.memberID as Any?) ?? NSNull()

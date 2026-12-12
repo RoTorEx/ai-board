@@ -122,6 +122,7 @@ final class AIBoardMCPServerTests: XCTestCase {
         let taskID = try XCTUnwrap(assigned["id"] as? String)
         XCTAssertTrue(UUIDv7.isUUID(taskID))
         XCTAssertEqual(assigned["seq"] as? Int, 1)
+        XCTAssertEqual(assigned["task_key"] as? String, "NP-1")
 
         // Edit using per-project #seq string, then mark ready using task UUIDv7!
         _ = try callTool(server, name: "board_tasks", arguments: [
@@ -135,6 +136,7 @@ final class AIBoardMCPServerTests: XCTestCase {
         let claimed = try callTool(server, name: "board_session", arguments: ["action": "take", "session": workerSession])
         XCTAssertEqual(claimed["id"] as? String, taskID)
         XCTAssertEqual(claimed["seq"] as? Int, 1)
+        XCTAssertEqual(claimed["task_key"] as? String, "NP-1")
         XCTAssertEqual(claimed["receipt"] as? String, "\(taskID).1")
         let resumed = try callTool(server, name: "board_session", arguments: ["action": "resume", "session": workerSession])
         XCTAssertEqual(resumed["receipt"] as? String, "\(taskID).1")
@@ -142,6 +144,8 @@ final class AIBoardMCPServerTests: XCTestCase {
         _ = WorkerTelemetryService(paths: paths).pulse(sessionID: "mcp-w1", event: .preTool, tool: "Bash(swift test)", callID: "t1")
         let wStatus = try callTool(server, name: "board_worker", arguments: ["action": "status", "session": orchSession, "target": memberID])
         XCTAssertEqual(wStatus["verdict"] as? String, "BUSY")
+        let byKey = try callTool(server, name: "board_worker", arguments: ["action": "status", "session": orchSession, "target": "NP-1"])
+        XCTAssertEqual(byKey["verdict"] as? String, "BUSY")
         let wThoughts = try callTool(server, name: "board_worker", arguments: ["action": "thoughts", "session": orchSession, "target": taskID])
         XCTAssertEqual((wThoughts["thoughts"] as? [[String: Any]])?.count, 1)
 

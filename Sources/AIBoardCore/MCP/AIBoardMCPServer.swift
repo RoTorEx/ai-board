@@ -234,7 +234,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
                 if let task = try pipeStore.claim(memberID: memberID, wait: wait, taskRef: ref) {
                     return [
                         "id": task.id,
-                        "seq": task.seq,
+                        "seq": task.seq, "task_key": task.taskKey,
                         "receipt": task.receipt,
                         "title": task.title,
                         "body": task.body
@@ -255,7 +255,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             if let task = try pipeStore.currentTask(memberID: memberID) {
                 return [
                     "id": task.id,
-                    "seq": task.seq,
+                    "seq": task.seq, "task_key": task.taskKey,
                     "receipt": task.receipt,
                     "title": task.title,
                     "body": task.body

@@ -9,6 +9,78 @@ final class PipeStoreTests: XCTestCase {
         return dir
     }
 
+    func testTaskPrefixSuggestionsAndValidation() throws {
+        XCTAssertEqual(TaskPrefix.suggested(for: "Atlas"), "A")
+        XCTAssertEqual(TaskPrefix.suggested(for: "AI Board"), "AB")
+        XCTAssertEqual(TaskPrefix.suggested(for: "AIBoard"), "AB")
+        XCTAssertEqual(TaskPrefix.suggested(for: "open-source_tools"), "OST")
+        XCTAssertEqual(TaskPrefix.suggested(for: "  Рабочий план 2026"), "РП")
+        XCTAssertEqual(TaskPrefix.suggested(for: "123"), "T")
+        XCTAssertEqual(try TaskPrefix.normalized(" dev2 "), "DEV2")
+        for invalid in ["", "  ", "2A", "A-1", "A B", "#"] {
+            XCTAssertThrowsError(try TaskPrefix.normalized(invalid))
+        }
+    }
+
+    func testTaskKeysSurvivePrefixChangesReplayAndReopen() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = PipeStore(paths: AIBoardPaths(home: tmp))
+        let project = try store.createProject(name: "Blue Sky", taskPrefix: " ops ")
+        let first = try store.createTask(project: project.id, title: "First", body: "", request: "one", draft: true)
+        XCTAssertEqual(first["task_key"] as? String, "OPS-1")
+        try store.setTaskPrefix(" бс ", projectID: project.id)
+        XCTAssertThrowsError(try store.setTaskPrefix("-", projectID: project.id))
+        let reopened = PipeStore(paths: store.paths)
+        XCTAssertEqual(try reopened.projects().first?.taskPrefix, "БС")
+        let replay = try reopened.createTask(project: project.id, title: "First", body: "", request: "one", draft: true)
+        XCTAssertEqual(replay["task_key"] as? String, "OPS-1")
+        let stream = try XCTUnwrap(reopened.createStream(project: project.id, name: "One")["id"] as? String)
+        let second = try reopened.createTask(project: nil, streamID: stream, title: "Second", body: "Test")
+        XCTAssertEqual(second["task_key"] as? String, "БС-2")
+        let db = try reopened.connect(initialize: false)
+        XCTAssertThrowsError(try reopened.resolveTaskID(db, ref: "OPS-2", projectID: project.id))
+        XCTAssertEqual(try reopened.resolveTaskID(db, ref: "бс-2", streamID: stream).id, second["id"] as? String)
+        XCTAssertEqual(try reopened.resolveTaskID(db, ref: "#2", projectID: project.id).id, second["id"] as? String)
+        func snapshot(_ search: String, pipe: String? = nil) throws -> ProjectSnapshot {
+            try reopened.readSnapshot(db, selection: BoardSelection(
+                project: project.id, pipe: pipe, filter: .all, search: search,
+                taskLimit: 10, expandedTask: nil, reportLimit: 5
+            ))
+        }
+        XCTAssertEqual(try snapshot("ops-1").projectTasks?.tasks.map(\.detailLine), ["OPS-1"])
+        XCTAssertEqual(try snapshot("бс-2", pipe: stream).detail?.tasks.map(\.detailLine), ["БС-2"])
+        XCTAssertEqual(try snapshot("OPS-2").projectTasks?.tasks.count, 0)
+        let worker = try reopened.bindAgent(target: stream, checkout: tmp, vendor: "Codex", sessionName: "Tester")
+        let member = try XCTUnwrap(worker["member_id"] as? String)
+        XCTAssertThrowsError(try reopened.claim(memberID: member, taskRef: "OPS-2"))
+        XCTAssertEqual(try reopened.claim(memberID: member, taskRef: "бс-2")?.taskKey, "БС-2")
+        XCTAssertEqual(try TaskReceipt.parse("бс-2.1").taskRef, "БС-2")
+    }
+
+    func testLegacyBoardReadOnlyThenFirstPrefixedTask() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = PipeStore(paths: AIBoardPaths(home: tmp))
+        let project = try store.ensureProject(key: "demo/blue-sky")
+        let old = try store.createTask(project: project.id, title: "Old", body: "Keep")
+        let db = try store.connect()
+        try db.execute("ALTER TABLE tasks DROP COLUMN task_key")
+        try db.execute("ALTER TABLE projects DROP COLUMN task_prefix")
+        let reader = try SQLiteConnection.openQueryOnly(path: store.paths.boardDB.path, applicationID: PipeStore.applicationID)
+        let selection = BoardSelection(project: project.id, pipe: nil, filter: .all, taskLimit: 10, expandedTask: nil, reportLimit: 5)
+        let before = try store.readSnapshot(reader, selection: selection)
+        XCTAssertEqual(before.projects.first?.taskPrefix, "BS")
+        XCTAssertEqual(before.projectTasks?.tasks.first?.taskKey, "#1")
+        XCTAssertFalse(try reader.tableColumns("tasks").contains("task_key"))
+        let new = try store.createTask(project: project.id, title: "New", body: "Test")
+        XCTAssertEqual(new["task_key"] as? String, "BS-2")
+        let after = try store.readSnapshot(reader, selection: selection)
+        XCTAssertEqual(after.projectTasks?.tasks.map(\.taskKey), ["BS-2", "#1"])
+        XCTAssertEqual(after.projectTasks?.tasks.last?.id, old["id"] as? String)
+        XCTAssertEqual(try reader.scalarText("PRAGMA integrity_check"), "ok")
+    }
+
     func testExactClaimOnlyTakesRequestedQueuedNumberInBoundStream() throws {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }

@@ -120,7 +120,7 @@ struct RequestChangesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Request Changes · #\(target.task.seq)").font(.headline)
+                Text("Request Changes · \(target.task.taskKey)").font(.headline)
                 Text(target.task.title).font(.callout).foregroundStyle(.secondary).lineLimit(2)
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -183,7 +183,7 @@ enum DeleteConfirmation {
     var title: String {
         switch self {
         case .pipe(let pipe): return "Delete stream \"\(pipe.name)\"?"
-        case .task(let task): return "Delete task #\(task.seq)?"
+        case .task(let task): return "Delete task \(task.taskKey)?"
         case .clearDone(let pipe): return "Clear \(pipe.done) completed tasks?"
         }
     }
@@ -207,6 +207,7 @@ enum DeleteConfirmation {
 
 enum BoardForm: Identifiable {
     case project
+    case taskPrefix(Project)
     case pipe(Project)
     case renamePipe(ProjectPipe)
     case task(Project, [ProjectPipe], String?)
@@ -215,6 +216,7 @@ enum BoardForm: Identifiable {
     var id: String {
         switch self {
         case .project: return "new-project"
+        case .taskPrefix(let project): return "prefix-" + project.id
         case .pipe(let project): return "project-" + project.key
         case .renamePipe(let pipe): return "rename-" + pipe.id
         case .task(let project, _, let pipeId): return "task-\(project.key)-\(pipeId ?? "inbox")"
@@ -225,17 +227,18 @@ enum BoardForm: Identifiable {
     var isTask: Bool {
         switch self {
         case .task, .editTask: return true
-        case .project, .pipe, .renamePipe: return false
+        case .project, .taskPrefix, .pipe, .renamePipe: return false
         }
     }
 
     var heading: String {
         switch self {
         case .project: return "New Project"
+        case .taskPrefix(let project): return "Task Prefix · " + project.name
         case .pipe: return "New Stream"
         case .renamePipe: return "Rename Stream"
         case .task: return "New Task"
-        case .editTask(let task, _): return task.status == "draft" ? "Edit Draft #\(task.seq)" : "Edit Task #\(task.seq)"
+        case .editTask(let task, _): return task.status == "draft" ? "Edit Draft \(task.taskKey)" : "Edit Task \(task.taskKey)"
         }
     }
 
@@ -251,11 +254,12 @@ enum BoardForm: Identifiable {
 }
 
 struct EditorSheet: View {
-    private enum Field { case title, body }
+    private enum Field { case title, prefix, body }
     let form: BoardForm
-    let save: (String, String, Bool, String?) async throws -> Void
+    let save: (String, String, Bool, String?, String?) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
+    @State private var prefixOverride: String?
     @State private var details = ""
     @State private var selectedPipeId = ""
     @State private var ready = BoardPreferences.defaultTaskReady
@@ -266,6 +270,7 @@ struct EditorSheet: View {
     private var saveLabel: String {
         switch form {
         case .project: return "Create Project"
+        case .taskPrefix: return "Save Prefix"
         case .pipe: return "Create Stream"
         case .renamePipe: return "Rename Stream"
         case .task: return ready ? "Add to To Do" : "Save Draft"
@@ -278,25 +283,75 @@ struct EditorSheet: View {
         return form.requiresBody
     }
 
+    private var suggestedPrefix: String? {
+        switch form {
+        case .project: return title.isEmpty ? "" : TaskPrefix.suggested(for: title)
+        case .taskPrefix(let project): return project.taskPrefix
+        default: return nil
+        }
+    }
+
+    private var prefix: String? {
+        guard let suggestedPrefix else { return nil }
+        return try? TaskPrefix.normalized(prefixOverride ?? suggestedPrefix)
+    }
+
     private var canSubmit: Bool {
-        !saving
-            && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !saving, suggestedPrefix == nil || prefix != nil else { return false }
+        if case .taskPrefix(let project) = form { return prefix != project.taskPrefix }
+        return !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && (!needsInstructions || !details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(form.heading).font(.headline)
-            TextField(form.titlePlaceholder, text: $title)
-                .focused($focused, equals: .title)
-                .onSubmit {
-                    if form.isTask {
-                        focused = .body
-                    } else if canSubmit {
-                        submit()
+            if case .taskPrefix = form {
+                Text("Only new tasks will use this prefix. The project keeps its current numbering.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 360, alignment: .leading)
+            } else {
+                TextField(form.titlePlaceholder, text: $title)
+                    .focused($focused, equals: .title)
+                    .onSubmit {
+                        if form.isTask {
+                            focused = .body
+                        } else if canSubmit {
+                            submit()
+                        }
                     }
+            }
+            if let suggestedPrefix {
+                HStack {
+                    Text("Task prefix")
+                    TextField("Prefix", text: Binding(
+                        get: { prefixOverride ?? suggestedPrefix },
+                        set: { prefixOverride = $0 }
+                    ))
+                    .accessibilityLabel("Task prefix")
+                    .focused($focused, equals: .prefix)
+                    .frame(width: 100)
+                    .onSubmit { submit() }
+                    if let prefix {
+                        Text("e.g. \(prefix)-1").monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Reset") {
+                        if case .taskPrefix(let project) = form {
+                            prefixOverride = TaskPrefix.suggested(for: project.name)
+                        } else {
+                            prefixOverride = nil
+                        }
+                    }
+                    .controlSize(.small)
                 }
-            if case .task(_, let pipes, _) = form {
+                if prefix == nil && prefixOverride != nil {
+                    Text("Start with a letter. Use only letters and numbers.")
+                        .font(.caption).foregroundStyle(.red)
+                }
+            }
+            if case .task(let project, let pipes, _) = form {
                 HStack(spacing: 8) {
                     Text("Stream").font(.caption).foregroundStyle(.secondary)
                     Picker("Stream", selection: $selectedPipeId) {
@@ -307,6 +362,8 @@ struct EditorSheet: View {
                     }
                     .labelsHidden()
                     .frame(maxWidth: 260)
+                    Spacer()
+                    Text("Task prefix · \(project.taskPrefix)").font(.caption).foregroundStyle(.secondary)
                 }
             }
             if form.isTask {
@@ -366,7 +423,7 @@ struct EditorSheet: View {
             case .editTask(let task, let body): title = task.title; details = body
             default: break
             }
-            focused = .title
+            if case .taskPrefix = form { focused = .prefix } else { focused = .title }
         }
     }
 
@@ -376,7 +433,7 @@ struct EditorSheet: View {
         Task {
             do {
                 let targetPipe = selectedPipeId.isEmpty ? nil : selectedPipeId
-                try await save(title, details, ready, targetPipe)
+                try await save(title, details, ready, targetPipe, prefix)
                 dismiss()
             } catch {
                 self.error = error.localizedDescription

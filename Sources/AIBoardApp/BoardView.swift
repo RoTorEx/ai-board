@@ -102,11 +102,15 @@ struct BoardView: View {
             }
         }
         .sheet(item: $form) { form in
-            EditorSheet(form: form) { title, body, ready, selectedPipeId in
+            EditorSheet(form: form) { title, body, ready, selectedPipeId, prefix in
                 switch form {
                 case .project:
-                    try await model.createProject(title)
+                    try await model.createProject(title, taskPrefix: prefix)
                     showToast("Created project \(title)")
+                case .taskPrefix(let project):
+                    guard let prefix else { return }
+                    try await model.setTaskPrefix(prefix, in: project)
+                    showToast("New tasks will use \(prefix)")
                 case .pipe(let project):
                     try await model.create(title, in: project)
                     showToast("Created stream \(title)")
@@ -122,14 +126,14 @@ struct BoardView: View {
                     showToast(ready ? "Task added to \(dest)" : "Draft saved to \(dest)")
                 case .editTask(let task, _):
                     try await model.editTask(task, title: title, body: body)
-                    showToast("Updated task #\(task.seq)")
+                    showToast("Updated task \(task.taskKey)")
                 }
             }
         }
         .sheet(item: $reviewTarget) { target in
             RequestChangesSheet(target: target) { feedback, agentId in
                 try await model.requestChanges(target.task, feedback: feedback, agent: agentId)
-                showToast(agentId == nil ? "Sent #\(target.task.seq) back to To Do" : "Reassigned #\(target.task.seq) with feedback")
+                showToast(agentId == nil ? "Sent \(target.task.taskKey) back to To Do" : "Reassigned \(target.task.taskKey) with feedback")
             }
         }
         .alert("AI Board", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
@@ -348,6 +352,16 @@ struct BoardView: View {
                         .font(.caption2).foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button {
+                    form = .taskPrefix(project)
+                } label: {
+                    Text(project.taskPrefix).font(.caption.monospaced().weight(.semibold))
+                        .lineLimit(1).frame(maxWidth: 64)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel("Edit task prefix, \(project.taskPrefix)")
+                .help("Edit task prefix for new tasks")
                 Button {
                     form = .pipe(project)
                 } label: {
@@ -603,7 +617,7 @@ struct BoardView: View {
                     Spacer()
                     HStack(spacing: 5) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.caption)
-                        TextField("Search #number, UUID, title, stream…", text: $model.searchQuery)
+                        TextField("Search key, #number, UUID, title, stream…", text: $model.searchQuery)
                             .textFieldStyle(.plain).font(.callout).focused($searchFocused).frame(width: 220)
                         if !model.searchQuery.isEmpty {
                             Button { model.searchQuery = "" } label: {
@@ -715,7 +729,7 @@ struct BoardView: View {
                                             .background(accent.opacity(0.16), in: Capsule())
                                             .foregroundStyle(accent)
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text("#\(item.seq) \(item.title)").font(.callout.weight(.semibold)).lineLimit(1)
+                                            Text("\(item.taskKey) \(item.title)").font(.callout.weight(.semibold)).lineLimit(1)
                                             Text("\(model.projects.first(where: { $0.key == item.project })?.name ?? item.project) · \(item.pipeName)")
                                                 .font(.caption).foregroundStyle(.secondary)
                                         }
@@ -804,7 +818,7 @@ struct BoardView: View {
                 Spacer()
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.caption)
-                    TextField("Search #number, UUID, title…", text: $model.searchQuery)
+                    TextField("Search key, #number, UUID, title…", text: $model.searchQuery)
                         .textFieldStyle(.plain).font(.callout).focused($searchFocused).frame(width: 200)
                     if !model.searchQuery.isEmpty {
                         Button { model.searchQuery = "" } label: {
@@ -982,7 +996,7 @@ struct BoardView: View {
             RoundedRectangle(cornerRadius: 2).fill(accent.opacity(0.85)).frame(width: 3).padding(.vertical, 6)
         }
         .contextMenu {
-            Button("Copy Task #\(task.seq)") { copy("#\(task.seq)", label: "Copied #\(task.seq)") }
+            Button("Copy Task \(task.taskKey)") { copy(task.taskKey, label: "Copied \(task.taskKey)") }
             Button("Copy Task UUID") { copy(task.id, label: "Copied Task UUID: \(task.id)") }
             Button("Copy Brief") { copyBrief(task) }
             if task.reportCount > 0 { Button("Copy Latest Report") { copyLatestReport(task) } }
@@ -1017,20 +1031,20 @@ struct BoardView: View {
             case "draft":
                 Button("Edit") { openEditor(task) }
                 Button("Release to To Do") {
-                    changeStatus(.toDo, for: task, toast: "Task #\(task.seq) released to To Do")
+                    changeStatus(.toDo, for: task, toast: "Task \(task.taskKey) released to To Do")
                 }.buttonStyle(.borderedProminent)
             case "queued":
                 Button("Edit") { openEditor(task) }
             case "waiting_review", "review":
                 Button("Request Changes…") { reviewTarget = ReviewTarget(pipeId: task.pipeId, task: task, members: members) }
                 Button("Approve") {
-                    changeStatus(.done, for: task, toast: "Task #\(task.seq) approved")
+                    changeStatus(.done, for: task, toast: "Task \(task.taskKey) approved")
                 }.buttonStyle(.borderedProminent)
             case "blocked":
                 Button("Unblock / Feedback…") {
                     reviewTarget = ReviewTarget(pipeId: task.pipeId, task: task, members: members)
                 }.buttonStyle(.borderedProminent)
-                Button("Requeue") { changeStatus(.toDo, for: task, toast: "Task #\(task.seq) requeued") }
+                Button("Requeue") { changeStatus(.toDo, for: task, toast: "Task \(task.taskKey) requeued") }
             case "done":
                 Button("Reopen…") { reviewTarget = ReviewTarget(pipeId: task.pipeId, task: task, members: members) }
             default:
@@ -1083,7 +1097,7 @@ struct BoardView: View {
         Task {
             do {
                 try await model.moveTask(task, to: pipeID, in: project)
-                showToast("Moved #\(task.seq) to \(streamName)")
+                showToast("Moved \(task.taskKey) to \(streamName)")
             } catch { actionError = error.localizedDescription }
         }
     }
@@ -1123,7 +1137,7 @@ struct BoardView: View {
                         ForEach(members) { member in
                             Button(member.busy ? "\(member.label) (Busy)" : member.label) {
                                 changeStatus(status, for: task, agent: member.id,
-                                             toast: "Assigned #\(task.seq) to \(member.sessionName)")
+                                             toast: "Assigned \(task.taskKey) to \(member.sessionName)")
                             }.disabled(member.busy)
                         }
                     }.disabled(task.status == "running")
@@ -1159,7 +1173,7 @@ struct BoardView: View {
             do {
                 switch confirmation {
                 case .pipe(let pipe): try await model.deletePipe(pipe); showToast("Deleted stream \(pipe.name)")
-                case .task(let task): try await model.deleteTask(task); showToast("Deleted task #\(task.seq)")
+                case .task(let task): try await model.deleteTask(task); showToast("Deleted task \(task.taskKey)")
                 case .clearDone(let pipe): try await model.clearDone(in: pipe); showToast("Cleared completed tasks")
                 }
             } catch { actionError = error.localizedDescription }

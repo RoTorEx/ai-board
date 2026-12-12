@@ -68,7 +68,7 @@ final class BoardNotifier {
         for item in newlyArrived.prefix(3) {
             let content = UNMutableNotificationContent()
             content.title = item.status == "blocked" ? "Task Blocked · \(item.pipeName)" : "Ready for Review · \(item.pipeName)"
-            content.body = "#\(item.seq) \(item.title)"
+            content.body = "\(item.taskKey) \(item.title)"
             content.sound = .default
             let request = UNNotificationRequest(identifier: "aiboard-\(item.id)-\(item.status)",
                                                 content: content, trigger: nil)
@@ -121,10 +121,15 @@ actor BoardService {
         lastSnapshot = nil
     }
 
-    func createProject(name: String) throws -> Project {
-        let project = try makeStore().createProject(name: name)
+    func createProject(name: String, taskPrefix: String?) throws -> Project {
+        let project = try makeStore().createProject(name: name, taskPrefix: taskPrefix)
         lastVersion = nil
         return project
+    }
+
+    func setTaskPrefix(_ prefix: String, projectID: String) throws {
+        try makeStore().setTaskPrefix(prefix, projectID: projectID)
+        lastVersion = nil
     }
 
     func discoverDatabases(savedCustom: [String]) -> [DiscoveredDatabase] {
@@ -431,11 +436,16 @@ final class BoardModel: ObservableObject {
         refreshError = nil
     }
 
-    func createProject(_ name: String) async throws {
+    func createProject(_ name: String, taskPrefix: String?) async throws {
         let database = databasePath
-        let created = try await service.createProject(name: name)
+        let created = try await service.createProject(name: name, taskPrefix: taskPrefix)
         guard databasePath == database else { return }
         select(created)
+        await refresh()
+    }
+
+    func setTaskPrefix(_ prefix: String, in project: Project) async throws {
+        try await service.setTaskPrefix(prefix, projectID: project.id)
         await refresh()
     }
 
@@ -482,7 +492,13 @@ final class BoardModel: ObservableObject {
             if snapshot != result { snapshot = result }
             if projects != result.projects {
                 projects = result.projects
-                if let project, !projects.contains(where: { $0.id == project.id }) { goHome() }
+                if let project {
+                    if let updated = projects.first(where: { $0.id == project.id }) {
+                        self.project = updated
+                    } else {
+                        goHome()
+                    }
+                }
             }
             BoardNotifier.shared.observe(result.attention)
             if let selectedPipe = selection.pipe, !result.pipes.contains(where: { $0.id == selectedPipe }) {

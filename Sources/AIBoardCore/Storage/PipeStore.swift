@@ -16,6 +16,7 @@ public final class PipeStore: @unchecked Sendable {
             hop_key TEXT NOT NULL UNIQUE,
             name TEXT NOT NULL,
             scope TEXT NOT NULL,
+            task_prefix TEXT,
             created_at TEXT NOT NULL
         )
         """,
@@ -60,6 +61,7 @@ public final class PipeStore: @unchecked Sendable {
             project_id TEXT NOT NULL REFERENCES projects(id),
             stream_id TEXT REFERENCES streams(id),
             seq INTEGER NOT NULL,
+            task_key TEXT,
             title TEXT NOT NULL,
             body TEXT NOT NULL,
             status TEXT NOT NULL CHECK(status IN ('draft','queued','running','waiting_review','review','blocked','done')),
@@ -155,13 +157,33 @@ public final class PipeStore: @unchecked Sendable {
 
     // MARK: - Projects
 
-    // Keep the original SQL column name so existing boards and bindings need no migration.
+    // Keep older boards readable through query-only connections. Extend them only
+    // inside the write transaction that first saves a prefix or creates a task.
+    private func prepareTaskKeys(_ db: SQLiteConnection) throws {
+        if try !db.tableColumns("projects").contains("task_prefix") {
+            try db.execute("ALTER TABLE projects ADD COLUMN task_prefix TEXT")
+        }
+        if try !db.tableColumns("tasks").contains("task_key") {
+            try db.execute("ALTER TABLE tasks ADD COLUMN task_key TEXT")
+        }
+    }
+
+    private func projectColumns(_ db: SQLiteConnection) throws -> String {
+        let prefix = try db.tableColumns("projects").contains("task_prefix") ? "task_prefix" : "NULL"
+        return "id, hop_key, name, scope, \(prefix)"
+    }
+
+    private func taskKeyColumn(_ db: SQLiteConnection) throws -> String {
+        try db.tableColumns("tasks").contains("task_key") ? "task_key" : "NULL"
+    }
+
     private static func projectRow(_ row: SQLiteRow) -> Project {
-        Project(id: row.string(0), key: row.string(1), name: row.string(2), scope: row.string(3))
+        Project(id: row.string(0), key: row.string(1), name: row.string(2), scope: row.string(3),
+                taskPrefix: row.text(4) ?? TaskPrefix.suggested(for: row.string(2)))
     }
 
     private func readProjects(_ db: SQLiteConnection) throws -> [Project] {
-        try db.query("SELECT id, hop_key, name, scope FROM projects ORDER BY name COLLATE NOCASE, scope, id", map: Self.projectRow)
+        try db.query("SELECT \(try projectColumns(db)) FROM projects ORDER BY name COLLATE NOCASE, scope, id", map: Self.projectRow)
     }
 
     public func projects() throws -> [Project] {
@@ -170,7 +192,7 @@ public final class PipeStore: @unchecked Sendable {
         return try readProjects(db)
     }
 
-    public func createProject(name rawName: String) throws -> Project {
+    public func createProject(name rawName: String, taskPrefix: String? = nil) throws -> Project {
         let name = try DomainValidation.cleanLine(rawName, field: "project name")
         guard !UUIDv7.isUUID(name) else {
             throw BoardError(message: "Choose a project name other than a UUID.")
@@ -180,10 +202,22 @@ public final class PipeStore: @unchecked Sendable {
             guard try findProject(db, selector: name) == nil else {
                 throw BoardError(message: "A project named '\(name)' already exists.")
             }
-            return try insertProject(db, key: name, name: name, scope: "local")
+            return try insertProject(db, key: name, name: name, scope: "local", taskPrefix: taskPrefix)
         }
         AIBoardIPC.postBoardChanged()
         return project
+    }
+
+    public func setTaskPrefix(_ raw: String, projectID: String) throws {
+        let prefix = try TaskPrefix.normalized(raw)
+        let db = try connect(initialize: false)
+        try db.transaction(write: true) {
+            try prepareTaskKeys(db)
+            guard try db.run("UPDATE projects SET task_prefix=? WHERE id=?", [.text(prefix), .text(projectID)]) == 1 else {
+                throw BoardError(message: "The selected project is no longer available.")
+            }
+        }
+        AIBoardIPC.postBoardChanged()
     }
 
     /// Idempotent CLI registration also accepts existing scoped keys.
@@ -208,13 +242,15 @@ public final class PipeStore: @unchecked Sendable {
                                  scope: scope ?? (parts.count == 2 ? parts[0] : "local"))
     }
 
-    private func insertProject(_ db: SQLiteConnection, key: String, name: String, scope: String) throws -> Project {
+    private func insertProject(_ db: SQLiteConnection, key: String, name: String, scope: String, taskPrefix: String? = nil) throws -> Project {
+        let prefix = try taskPrefix.map(TaskPrefix.normalized) ?? TaskPrefix.suggested(for: name)
+        try prepareTaskKeys(db)
         let id = UUIDv7.generate()
         try db.run(
-            "INSERT INTO projects(id, hop_key, name, scope, created_at) VALUES (?,?,?,?,?)",
-            [.text(id), .text(key), .text(name), .text(scope), .text(AIBoardTime.utcStamp())]
+            "INSERT INTO projects(id, hop_key, name, scope, task_prefix, created_at) VALUES (?,?,?,?,?,?)",
+            [.text(id), .text(key), .text(name), .text(scope), .text(prefix), .text(AIBoardTime.utcStamp())]
         )
-        return Project(id: id, key: key, name: name, scope: scope)
+        return Project(id: id, key: key, name: name, scope: scope, taskPrefix: prefix)
     }
 
     public func findProject(_ db: SQLiteConnection, selector rawSelector: String) throws -> Project? {
@@ -222,13 +258,13 @@ public final class PipeStore: @unchecked Sendable {
         guard !selector.isEmpty else { return nil }
         if UUIDv7.isUUID(selector) {
             return try db.query(
-                "SELECT id, hop_key, name, scope FROM projects WHERE id=?",
+                "SELECT \(try projectColumns(db)) FROM projects WHERE id=?",
                 [.text(selector.lowercased())],
                 map: Self.projectRow
             ).first
         }
         if let exact = try db.query(
-            "SELECT id, hop_key, name, scope FROM projects WHERE hop_key=?",
+            "SELECT \(try projectColumns(db)) FROM projects WHERE hop_key=?",
             [.text(selector)],
             map: Self.projectRow
         ).first {
@@ -289,7 +325,7 @@ public final class PipeStore: @unchecked Sendable {
         return nil
     }
 
-    /// Resolves a task by UUIDv7 `id` OR per-project `seq` (e.g. `"3"` or `"#3"`).
+    /// Resolves a task by UUIDv7, project task key or number (e.g. `"3"` or `"#3"`).
     public func resolveTaskID(_ db: SQLiteConnection, ref rawRef: String, projectID: String? = nil, streamID: String? = nil) throws -> (id: String, seq: Int, projectID: String, streamID: String?) {
         let ref = rawRef.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         guard !ref.isEmpty else { throw BoardError(message: "provide a task ID or #number") }
@@ -299,6 +335,12 @@ public final class PipeStore: @unchecked Sendable {
         if UUIDv7.isUUID(ref) {
             clauses.append("id=?")
             params.append(.text(ref.lowercased()))
+        } else if let key = TaskPrefix.parseKey(ref) {
+            guard projectID != nil || streamID != nil else {
+                throw BoardError(message: "specify a project or session when using a task key")
+            }
+            clauses += ["seq=?", "\(try taskKeyColumn(db))=?"]
+            params += [.integer(key.seq), .text("\(key.prefix)-\(key.seq)")]
         } else if let seq = Int(ref), seq > 0 {
             guard projectID != nil || streamID != nil else {
                 throw BoardError(message: "pass a task UUID or specify project/session when using #\(seq)")
@@ -306,7 +348,7 @@ public final class PipeStore: @unchecked Sendable {
             clauses.append("seq=?")
             params.append(.integer(seq))
         } else {
-            throw BoardError(message: "invalid task reference '\(rawRef)'; use a task UUID or #number")
+            throw BoardError(message: "invalid task reference '\(rawRef)'; use a task UUID, task key or #number")
         }
         if let projectID {
             clauses.append("project_id=?")
@@ -486,7 +528,7 @@ public final class PipeStore: @unchecked Sendable {
         }
 
         let db = try connect(initialize: true)
-        let outcome: (id: String, seq: Int, projectID: String, projectKey: String, streamID: String?) = try db.transaction(write: true) {
+        let outcome: (id: String, seq: Int, projectID: String, projectKey: String, streamID: String?, taskKey: String) = try db.transaction(write: true) {
             let proj: Project
             let resolvedStreamID: String?
 
@@ -506,34 +548,36 @@ public final class PipeStore: @unchecked Sendable {
                 resolvedStreamID = nil
             }
 
+            try prepareTaskKeys(db)
             let scopeKey = resolvedStreamID ?? proj.id
             if let request {
                 if let prior = try db.query(
                     """
-                    SELECT t.id, t.seq, t.title, t.body, t.stream_id FROM assignment_requests r
+                    SELECT t.id, t.seq, t.title, t.body, t.stream_id, t.task_key FROM assignment_requests r
                     JOIN tasks t ON t.id=r.task_id WHERE r.scope_id=? AND r.request=?
                     """,
                     [.text(scopeKey), .text(request)],
-                    map: { ($0.string(0), $0.int(1), $0.string(2), $0.string(3), $0.text(4)) }
+                    map: { ($0.string(0), $0.int(1), $0.string(2), $0.string(3), $0.text(4), $0.text(5)) }
                 ).first {
                     if prior.2 != title || prior.3 != body {
                         throw BoardError(message: "this assignment request already has different task text")
                     }
-                    return (prior.0, prior.1, proj.id, proj.key, prior.4)
+                    return (prior.0, prior.1, proj.id, proj.key, prior.4, prior.5 ?? "#\(prior.1)")
                 }
             }
 
             let nextSeq = (try db.scalarInt("SELECT COALESCE(MAX(seq), 0) FROM tasks WHERE project_id=?", [.text(proj.id)]) ?? 0) + 1
+            let taskKey = "\(proj.taskPrefix)-\(nextSeq)"
             let taskID = UUIDv7.generate()
             let now = AIBoardTime.utcStamp()
             try db.run(
                 """
-                INSERT INTO tasks(id, project_id, stream_id, seq, title, body, status, queued_at, created_at, created_by)
-                VALUES (?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO tasks(id, project_id, stream_id, seq, task_key, title, body, status, queued_at, created_at, created_by)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 [
                     .text(taskID), .text(proj.id), resolvedStreamID.map(SQLValue.text) ?? .null,
-                    .integer(nextSeq), .text(title), .text(body), .text(draft ? "draft" : "queued"),
+                    .integer(nextSeq), .text(taskKey), .text(title), .text(body), .text(draft ? "draft" : "queued"),
                     .text(now), .text(now), .text(author)
                 ]
             )
@@ -543,12 +587,13 @@ public final class PipeStore: @unchecked Sendable {
                     [.text(scopeKey), .text(request), .text(taskID)]
                 )
             }
-            return (taskID, nextSeq, proj.id, proj.key, resolvedStreamID)
+            return (taskID, nextSeq, proj.id, proj.key, resolvedStreamID, taskKey)
         }
         AIBoardIPC.postBoardChanged()
         return [
             "id": outcome.id,
             "seq": outcome.seq,
+            "task_key": outcome.taskKey,
             "project_id": outcome.projectID,
             "project": outcome.projectKey,
             "stream_id": outcome.streamID ?? NSNull(),
@@ -811,13 +856,13 @@ public final class PipeStore: @unchecked Sendable {
             }
             return try db.query(
                 """
-                SELECT id, seq, stream_id, title, body, status, attempt, queued_at, claimed_at, member_id
+                SELECT id, seq, stream_id, title, body, status, attempt, queued_at, claimed_at, member_id, \(try taskKeyColumn(db))
                 FROM tasks WHERE stream_id=? AND member_id=? AND status='running' LIMIT 1
                 """,
                 [.text(streamID), .text(memberID)],
                 map: {
                     ClaimedTaskRecord(
-                        id: $0.string(0), seq: $0.int(1), streamID: $0.string(2), title: $0.string(3),
+                        id: $0.string(0), seq: $0.int(1), taskKey: $0.text(10), streamID: $0.string(2), title: $0.string(3),
                         body: $0.string(4), status: $0.string(5), attempt: $0.int(6),
                         queuedAt: $0.string(7), claimedAt: $0.text(8), memberID: $0.text(9)
                     )
@@ -829,10 +874,14 @@ public final class PipeStore: @unchecked Sendable {
     public func claim(memberID: String, wait: Double = 0, taskRef: String? = nil) throws -> ClaimedTaskRecord? {
         // A numbered claim never waits, polls or falls back to the head of the queue.
         var number: Int?
-        if let taskRef {
+        var requestedKey: String?
+        if let taskRef, wait == 0, let key = TaskPrefix.parseKey(taskRef) {
+            number = key.seq
+            requestedKey = "\(key.prefix)-\(key.seq)"
+        } else if let taskRef {
             let digits = taskRef.hasPrefix("#") ? String(taskRef.dropFirst()) : taskRef
             guard wait == 0, let n = Int(digits), n > 0, String(n) == digits else {
-                throw BoardError(message: "claim requires one positive task number and no wait")
+                throw BoardError(message: "claim requires one positive task number or task key and no wait")
             }
             number = n
         }
@@ -859,13 +908,13 @@ public final class PipeStore: @unchecked Sendable {
                 }
                 if let running = try db.query(
                     """
-                    SELECT id, seq, stream_id, title, body, status, attempt, queued_at, claimed_at, member_id
+                    SELECT id, seq, stream_id, title, body, status, attempt, queued_at, claimed_at, member_id, \(try taskKeyColumn(db))
                     FROM tasks WHERE stream_id=? AND member_id=? AND status='running' LIMIT 1
                     """,
                     [.text(streamID), .text(memberID)],
                     map: {
                         ClaimedTaskRecord(
-                            id: $0.string(0), seq: $0.int(1), streamID: $0.string(2), title: $0.string(3),
+                            id: $0.string(0), seq: $0.int(1), taskKey: $0.text(10), streamID: $0.string(2), title: $0.string(3),
                             body: $0.string(4), status: $0.string(5), attempt: $0.int(6),
                             queuedAt: $0.string(7), claimedAt: $0.text(8), memberID: $0.text(9)
                         )
@@ -882,10 +931,10 @@ public final class PipeStore: @unchecked Sendable {
                 var params: [SQLValue] = [.text(streamID)]
                 if let number { params.append(.integer(number)) }
                 if let next = try db.query(
-                    "SELECT id, seq, title, body, attempt, queued_at FROM tasks WHERE stream_id=? AND status='queued'\(filter) ORDER BY queued_at, id LIMIT 1",
+                    "SELECT id, seq, title, body, attempt, queued_at, \(try taskKeyColumn(db)) FROM tasks WHERE stream_id=? AND status='queued'\(filter) ORDER BY queued_at, id LIMIT 1",
                     params,
-                    map: { ($0.string(0), $0.int(1), $0.string(2), $0.string(3), $0.int(4), $0.string(5)) }
-                ).first {
+                    map: { ($0.string(0), $0.int(1), $0.string(2), $0.string(3), $0.int(4), $0.string(5), $0.text(6)) }
+                ).first, requestedKey == nil || requestedKey == next.6 {
                     let now = AIBoardTime.utcStamp()
                     let nextAttempt = next.4 + 1
                     try db.run(
@@ -895,7 +944,7 @@ public final class PipeStore: @unchecked Sendable {
                     try db.run("UPDATE members SET wait_id=NULL, waiting_until=NULL WHERE id=?", [.text(memberID)])
                     waitingRegistered = false
                     return ClaimedTaskRecord(
-                        id: next.0, seq: next.1, streamID: streamID, title: next.2, body: next.3,
+                        id: next.0, seq: next.1, taskKey: next.6, streamID: streamID, title: next.2, body: next.3,
                         status: "running", attempt: nextAttempt, queuedAt: next.5, claimedAt: now, memberID: memberID
                     )
                 }
@@ -1251,7 +1300,7 @@ public final class PipeStore: @unchecked Sendable {
         params.append(.integer(limit))
         let rows: [(cursor: Int, obj: [String: Any])] = try db.query(
             """
-            SELECT t.rowid, t.id, t.seq, t.title, t.status, t.attempt, t.stream_id, s.name
+            SELECT t.rowid, t.id, t.seq, t.title, t.status, t.attempt, t.stream_id, s.name, \(try taskKeyColumn(db))
             FROM tasks t LEFT JOIN streams s ON s.id=t.stream_id
             WHERE \(clauses.joined(separator: " AND "))
             ORDER BY t.rowid LIMIT ?
@@ -1261,6 +1310,7 @@ public final class PipeStore: @unchecked Sendable {
             let obj: [String: Any] = [
                 "id": $0.string(1),
                 "seq": $0.int(2),
+                "task_key": $0.text(8) ?? "#\($0.int(2))",
                 "title": $0.string(3),
                 "status": $0.string(4),
                 "attempt": $0.int(5),
@@ -1277,7 +1327,7 @@ public final class PipeStore: @unchecked Sendable {
         let resolved = try resolveTaskID(db, ref: taskRef, projectID: scope.projectID, streamID: scope.streamID)
         guard let row = try db.query(
             """
-            SELECT t.id, t.seq, s.name, t.stream_id, t.title, t.body, t.status, t.attempt, t.created_at, t.created_by, t.member_id
+            SELECT t.id, t.seq, s.name, t.stream_id, t.title, t.body, t.status, t.attempt, t.created_at, t.created_by, t.member_id, \(try taskKeyColumn(db))
             FROM tasks t LEFT JOIN streams s ON s.id=t.stream_id
             WHERE t.id=? AND t.project_id=? AND (? IS NULL OR t.stream_id=?) AND (NOT ? OR t.status!='draft')
             """,
@@ -1287,7 +1337,7 @@ public final class PipeStore: @unchecked Sendable {
                 .integer(scope.isWorker ? 1 : 0)
             ],
             map: {
-                ($0.string(0), $0.int(1), $0.text(2), $0.text(3), $0.string(4), $0.string(5), $0.string(6), $0.int(7), $0.text(8), $0.text(9), $0.text(10))
+                ($0.string(0), $0.int(1), $0.text(2), $0.text(3), $0.string(4), $0.string(5), $0.string(6), $0.int(7), $0.text(8), $0.text(9), $0.text(10), $0.text(11))
             }
         ).first else {
             throw BoardError(message: "that task is outside this agent binding")
@@ -1295,6 +1345,7 @@ public final class PipeStore: @unchecked Sendable {
         var result: [String: Any] = [
             "id": row.0,
             "seq": row.1,
+            "task_key": row.11 ?? "#\(row.1)",
             "stream": row.2 ?? NSNull(),
             "stream_id": row.3 ?? NSNull(),
             "title": row.4,
@@ -1331,13 +1382,13 @@ public final class PipeStore: @unchecked Sendable {
         let memberID = scope.memberID ?? ""
         let streamRow = snap.pipes.first { $0.id == streamID }
         let running = try db.query(
-            "SELECT id, seq, attempt, title FROM tasks WHERE stream_id=? AND member_id=? AND status='running' LIMIT 1",
+            "SELECT id, seq, attempt, title, \(try taskKeyColumn(db)) FROM tasks WHERE stream_id=? AND member_id=? AND status='running' LIMIT 1",
             [.text(streamID), .text(memberID)],
-            map: { ($0.string(0), $0.int(1), $0.int(2), $0.string(3)) }
+            map: { ($0.string(0), $0.int(1), $0.int(2), $0.string(3), $0.text(4)) }
         ).first
         let live = telemetry.memberLiveFields(db: db, memberID: memberID)
         let runningObj: Any = running.map {
-            ["id": $0.0, "seq": $0.1, "receipt": "\($0.0).\($0.2)", "title": $0.3] as [String: Any]
+            ["id": $0.0, "seq": $0.1, "task_key": $0.4 ?? "#\($0.1)", "receipt": "\($0.0).\($0.2)", "title": $0.3] as [String: Any]
         } ?? NSNull()
         let out: [String: Any] = [
             "project_id": scope.projectID,
@@ -1397,11 +1448,11 @@ public final class PipeStore: @unchecked Sendable {
             var detail: Any = NSNull()
             if let selectedStream, let st = try findStream(db, selector: selectedStream, projectID: projRow?.id) {
                 let tasks: [[String: Any]] = try db.query(
-                    "SELECT id, seq, stream_id, title, body, status, attempt, queued_at, claimed_at FROM tasks WHERE stream_id=? ORDER BY seq DESC",
+                    "SELECT id, seq, stream_id, title, body, status, attempt, queued_at, claimed_at, \(try taskKeyColumn(db)) FROM tasks WHERE stream_id=? ORDER BY seq DESC",
                     [.text(st.id)]
                 ) {
                     [
-                        "id": $0.string(0), "seq": $0.int(1), "stream_id": $0.text(2) ?? NSNull(),
+                        "id": $0.string(0), "seq": $0.int(1), "task_key": $0.text(9) ?? "#\($0.int(1))", "stream_id": $0.text(2) ?? NSNull(),
                         "title": $0.string(3), "body": $0.string(4), "status": $0.string(5),
                         "attempt": $0.int(6), "queued_at": $0.string(7), "claimed_at": $0.text(8) ?? NSNull()
                     ]
@@ -1529,7 +1580,7 @@ public final class PipeStore: @unchecked Sendable {
     private func readAttentionItems(_ db: SQLiteConnection) throws -> [AttentionItem] {
         try db.query(
             """
-            SELECT t.id, t.seq, p.hop_key, p.id, t.stream_id, COALESCE(s.name, 'Project Inbox'), t.title, t.status
+            SELECT t.id, t.seq, p.hop_key, p.id, t.stream_id, COALESCE(s.name, 'Project Inbox'), t.title, t.status, \(try taskKeyColumn(db))
             FROM tasks t
             JOIN projects p ON p.id=t.project_id
             LEFT JOIN streams s ON s.id=t.stream_id
@@ -1539,7 +1590,7 @@ public final class PipeStore: @unchecked Sendable {
             """
         ) {
             AttentionItem(
-                id: $0.string(0), seq: $0.int(1), project: $0.string(2), projectId: $0.string(3),
+                id: $0.string(0), seq: $0.int(1), taskKey: $0.text(8), project: $0.string(2), projectId: $0.string(3),
                 pipeId: $0.text(4), pipeName: $0.string(5), title: $0.string(6), status: $0.string(7)
             )
         }
@@ -1654,6 +1705,7 @@ public final class PipeStore: @unchecked Sendable {
         var clauses = ["t.project_id=?"]
         var params: [SQLValue] = [.text(projectRow.id)]
         if let filterSQL = selection.filter.sqlClause { clauses.append(filterSQL) }
+        let keyColumn = try taskKeyColumn(db)
         let trimmedSearch = selection.search.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedSearch.isEmpty {
             let escaped = trimmedSearch
@@ -1662,8 +1714,9 @@ public final class PipeStore: @unchecked Sendable {
                 .replacingOccurrences(of: "_", with: "\\_")
             let pattern = "%\(escaped)%"
             let num = trimmedSearch.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-            clauses.append("(t.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\' OR COALESCE(s.name, '') LIKE ? ESCAPE '\\' OR CAST(t.seq AS TEXT) = ? OR t.id = ?)")
-            params += [.text(pattern), .text(pattern), .text(pattern), .text(num), .text(trimmedSearch.lowercased())]
+            clauses.append("(t.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\' OR COALESCE(s.name, '') LIKE ? ESCAPE '\\' OR CAST(t.seq AS TEXT) = ? OR t.id = ? OR \(keyColumn) = ?)")
+            params += [.text(pattern), .text(pattern), .text(pattern), .text(num), .text(trimmedSearch.lowercased()),
+                       .text(trimmedSearch.uppercased().precomposedStringWithCanonicalMapping)]
         }
         params.append(.integer(selection.taskLimit + 1))
 
@@ -1679,7 +1732,7 @@ public final class PipeStore: @unchecked Sendable {
             SELECT t.id, t.seq, t.title, t.status, t.attempt, t.created_at, t.created_by, t.member_id,
                    \(label),
                    (SELECT COUNT(*) FROM reports r WHERE r.task_id=t.id),
-                   t.stream_id, s.name
+                   t.stream_id, s.name, \(keyColumn)
             FROM tasks t LEFT JOIN streams s ON s.id=t.stream_id LEFT JOIN members m ON m.id=t.member_id
             WHERE \(clauses.joined(separator: " AND "))
             ORDER BY \(order) LIMIT ?
@@ -1687,7 +1740,7 @@ public final class PipeStore: @unchecked Sendable {
             params
         ) { row in
             PipeTask(
-                id: row.string(0), seq: row.int(1), title: row.string(2), status: row.string(3),
+                id: row.string(0), seq: row.int(1), taskKey: row.text(12), title: row.string(2), status: row.string(3),
                 attempt: row.int(4), createdAt: AIBoardTime.parseISO8601(row.text(5)), createdBy: row.text(6),
                 agentId: row.text(7), agent: row.text(8), reportCount: row.int(9),
                 pipeId: row.text(10), pipeName: row.text(11), project: projectRow.key, projectId: projectRow.id
@@ -1717,6 +1770,7 @@ public final class PipeStore: @unchecked Sendable {
         var clauses = ["t.stream_id=?"]
         var params: [SQLValue] = [.text(stream.id)]
         if let filterSQL = selection.filter.sqlClause { clauses.append(filterSQL) }
+        let keyColumn = try taskKeyColumn(db)
         let trimmedSearch = selection.search.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedSearch.isEmpty {
             let escaped = trimmedSearch
@@ -1725,8 +1779,9 @@ public final class PipeStore: @unchecked Sendable {
                 .replacingOccurrences(of: "_", with: "\\_")
             let pattern = "%\(escaped)%"
             let num = trimmedSearch.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-            clauses.append("(t.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\' OR CAST(t.seq AS TEXT) = ? OR t.id = ?)")
-            params += [.text(pattern), .text(pattern), .text(num), .text(trimmedSearch.lowercased())]
+            clauses.append("(t.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\' OR CAST(t.seq AS TEXT) = ? OR t.id = ? OR \(keyColumn) = ?)")
+            params += [.text(pattern), .text(pattern), .text(num), .text(trimmedSearch.lowercased()),
+                       .text(trimmedSearch.uppercased().precomposedStringWithCanonicalMapping)]
         }
         params.append(.integer(selection.taskLimit + 1))
 
@@ -1740,7 +1795,7 @@ public final class PipeStore: @unchecked Sendable {
             """
             SELECT t.id, t.seq, t.title, t.status, t.attempt, t.created_at, t.created_by, t.member_id,
                    \(label),
-                   (SELECT COUNT(*) FROM reports r WHERE r.task_id=t.id)
+                   (SELECT COUNT(*) FROM reports r WHERE r.task_id=t.id), \(keyColumn)
             FROM tasks t LEFT JOIN members m ON m.id=t.member_id
             WHERE \(clauses.joined(separator: " AND "))
             ORDER BY \(order) LIMIT ?
@@ -1748,7 +1803,7 @@ public final class PipeStore: @unchecked Sendable {
             params
         ) { row in
             PipeTask(
-                id: row.string(0), seq: row.int(1), title: row.string(2), status: row.string(3),
+                id: row.string(0), seq: row.int(1), taskKey: row.text(10), title: row.string(2), status: row.string(3),
                 attempt: row.int(4), createdAt: AIBoardTime.parseISO8601(row.text(5)), createdBy: row.text(6),
                 agentId: row.text(7), agent: row.text(8), reportCount: row.int(9),
                 pipeId: stream.id, pipeName: stream.name, project: project.key, projectId: project.id
@@ -1776,13 +1831,13 @@ public final class PipeStore: @unchecked Sendable {
         let assignedParam: SQLValue = .text(streamID ?? projectID)
         let assigned = try db.query(
             """
-            SELECT t.member_id, t.id, t.seq, t.title, t.status
+            SELECT t.member_id, t.id, t.seq, t.title, t.status, \(try taskKeyColumn(db))
             FROM tasks t
             WHERE \(assignedWhere) AND t.member_id IS NOT NULL AND t.status != 'done'
             ORDER BY CASE t.status WHEN 'running' THEN 0 WHEN 'blocked' THEN 1 WHEN 'waiting_review' THEN 2 WHEN 'review' THEN 3 ELSE 4 END, t.seq DESC
             """,
             [assignedParam]
-        ) { ($0.string(0), MemberTask(id: $0.string(1), seq: $0.int(2), title: $0.string(3), status: $0.string(4))) }
+        ) { ($0.string(0), MemberTask(id: $0.string(1), seq: $0.int(2), taskKey: $0.text(5), title: $0.string(3), status: $0.string(4))) }
         for (mID, task) in assigned { memberTasks[mID, default: []].append(task) }
 
         let thoughtWhere = streamID != nil ? "m.stream_id=? AND m.detached_at IS NULL" : "s.project_id=? AND m.detached_at IS NULL"

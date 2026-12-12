@@ -199,7 +199,7 @@ struct AgentRosterView: View {
                                 Image(systemName: "arrow.turn.down.right")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
-                                Text("#\(assigned.seq)")
+                                Text(assigned.taskKey)
                                     .font(.caption.monospacedDigit().weight(.semibold))
                                     .foregroundStyle(accent)
                                 Text(assigned.title)
