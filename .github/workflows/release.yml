@@ -91,3 +91,4 @@ jobs:
           gh release download "$GITHUB_REF_NAME" --dir "$downloaded"
           (cd "$downloaded" && shasum -a 256 -c "$archive.sha256")
           test "$(latest_tag)" = "$expected_latest"
+

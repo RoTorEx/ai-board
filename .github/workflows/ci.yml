@@ -21,3 +21,4 @@ jobs:
         run: make check
       - name: Build AI Board.app bundle
         run: make app
+
