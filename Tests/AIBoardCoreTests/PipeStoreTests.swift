@@ -9,6 +9,34 @@ final class PipeStoreTests: XCTestCase {
         return dir
     }
 
+    func testExactClaimOnlyTakesRequestedQueuedNumberInBoundStream() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = PipeStore(paths: AIBoardPaths(home: tmp.appending(path: "home")))
+        let project = try store.createProject(name: "Test")
+        let stream = try XCTUnwrap(store.createStream(project: project.id, name: "One")["id"] as? String)
+        let other = try XCTUnwrap(store.createStream(project: project.id, name: "Two")["id"] as? String)
+        func worker(_ name: String) throws -> String {
+            let w = try store.bindAgent(target: stream, checkout: tmp, vendor: "Codex", sessionName: name)
+            return try XCTUnwrap(w["member_id"] as? String)
+        }
+        let one = try worker("First")
+        let two = try worker("Second")
+        for (i, target) in [stream, stream, other, stream].enumerated() {
+            _ = try store.createTask(project: project.id, streamID: target, title: "Work", body: "Test", draft: i == 3)
+        }
+        for bad in ["", "#", "1.1", "01", "0", "-1", "3", "4", "#99"] {
+            XCTAssertThrowsError(try store.claim(memberID: one, taskRef: bad))
+        }
+        XCTAssertThrowsError(try store.claim(memberID: one, wait: 1, taskRef: "1"))
+        let task = try XCTUnwrap(store.claim(memberID: one, taskRef: "#2"))
+        XCTAssertEqual(task.seq, 2)
+        XCTAssertEqual(task.attempt, 1)
+        XCTAssertThrowsError(try store.claim(memberID: one, taskRef: "1"))
+        XCTAssertThrowsError(try store.claim(memberID: two, taskRef: "2"))
+        XCTAssertEqual(try store.claim(memberID: two, taskRef: "1")?.seq, 1)
+    }
+
     func testDatabaseProjectsSurviveReopenWithoutStreamsOrFolders() throws {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }

@@ -218,7 +218,11 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             }
             return out
 
-        case "take":
+        case "take", "claim":
+            guard action == "claim" || arguments["target"] == nil else {
+                throw BoardError(message: "use claim for a specific task")
+            }
+            let ref = action == "claim" ? try reqString(arguments, "target") : nil
             let session = try reqString(arguments, "session")
             let wait = try optDouble(arguments, "wait", default: 0)
             let checkout = try optString(arguments, "checkout")
@@ -227,7 +231,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             let targetDir = checkout.map { AIBoardPaths.standardize($0) } ?? scope.checkout.map { URL(fileURLWithPath: $0) }
             let memberID = try pipeStore.validateWorkerBinding(db, scope: scope, currentDirectory: targetDir)
             do {
-                if let task = try pipeStore.claim(memberID: memberID, wait: wait) {
+                if let task = try pipeStore.claim(memberID: memberID, wait: wait, taskRef: ref) {
                     return [
                         "id": task.id,
                         "seq": task.seq,
@@ -679,9 +683,9 @@ public final class AIBoardMCPServer: @unchecked Sendable {
         return [
             tool(
                 name: "board_session",
-                description: "Board sessions (bind UUID, status, take, resume, create_stream).",
+                description: "Board sessions. claim target=#N.",
                 properties: [
-                    "action": ["type": "string", "enum": ["bind", "status", "take", "resume", "create_stream"]],
+                    "action": ["type": "string", "enum": ["bind", "status", "take", "claim", "resume", "create_stream"]],
                     "session": s, "target": s, "pipe": s, "project": s,
                     "role": ["type": "string", "enum": ["worker", "orchestrator"]],
                     "vendor": s, "session_name": s, "session_id": s, "checkout": s, "journal": s,

@@ -160,7 +160,7 @@ struct AIBoardCLI {
 
     private static func handleAgent(_ args: [String], paths: AIBoardPaths) throws {
         guard let action = args.first else {
-            throw BoardError(message: "missing agent subcommand (use: projects, bind, status, take, resume, report, tasks, task, assign, move, edit-task, set-readiness, set-status, request-changes, delete-task, detach-agent, retry, reports, pulse, peek)")
+            throw BoardError(message: "missing agent subcommand (use: projects, bind, status, take, claim, resume, report, tasks, task, assign, move, edit-task, set-readiness, set-status, request-changes, delete-task, detach-agent, retry, reports, pulse, peek)")
         }
         let rest = Array(args.dropFirst())
         let store = PipeStore(paths: paths)
@@ -236,14 +236,18 @@ struct AIBoardCLI {
             if scope.isWorker { _ = try store.validateWorkerBinding(db, scope: scope) }
             emitJSON(try store.agentStatus(db, scope: scope))
 
-        case "take":
+        case "take", "claim":
             let f = try parseFlags(rest, valueFlags: ["--wait"])
-            guard let handle = f.positionals.first else { throw BoardError(message: "agent take requires SESSION") }
+            guard f.positionals.count == (action == "claim" ? 2 : 1) else {
+                throw BoardError(message: "use agent claim SESSION NUMBER or agent take SESSION")
+            }
+            let handle = f.positionals[0]
+            let ref = action == "claim" ? f.positionals[1] : nil
             let wait = try doubleFlag(f.values["--wait"], default: 0, name: "--wait")
             let scope = try store.readBinding(db, session: handle)
             let memberID = try store.validateWorkerBinding(db, scope: scope)
             do {
-                if let task = try store.claim(memberID: memberID, wait: wait) {
+                if let task = try store.claim(memberID: memberID, wait: wait, taskRef: ref) {
                     emitJSON([
                         "id": task.id, "seq": task.seq, "receipt": task.receipt,
                         "title": task.title, "body": task.body
@@ -890,6 +894,7 @@ struct AIBoardCLI {
         Usage:
           ai-board mcp                                   Run the built-in stdio MCP server (4 compact tools)
           ai-board agent bind --target UUID [--role ...] Bind to any Project or Stream UUIDv7
+          ai-board agent claim SESSION NUMBER          Claim exactly one To Do in the bound stream
           ai-board agent status|take|resume|report ...   Operate a bound worker session
           ai-board agent assign|move|tasks|reports|peek  Orchestrate project/stream tasks & live telemetry
           ai-board agent pulse --session-id ID --event   Fast-path fail-open live hook pulse

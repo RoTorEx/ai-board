@@ -826,7 +826,16 @@ public final class PipeStore: @unchecked Sendable {
         }
     }
 
-    public func claim(memberID: String, wait: Double = 0) throws -> ClaimedTaskRecord? {
+    public func claim(memberID: String, wait: Double = 0, taskRef: String? = nil) throws -> ClaimedTaskRecord? {
+        // A numbered claim never waits, polls or falls back to the head of the queue.
+        var number: Int?
+        if let taskRef {
+            let digits = taskRef.hasPrefix("#") ? String(taskRef.dropFirst()) : taskRef
+            guard wait == 0, let n = Int(digits), n > 0, String(n) == digits else {
+                throw BoardError(message: "claim requires one positive task number and no wait")
+            }
+            number = n
+        }
         try DomainValidation.validateWait(wait)
         let db = try connect(initialize: false)
         let waitID = UUIDv7.generate()
@@ -869,9 +878,12 @@ public final class PipeStore: @unchecked Sendable {
                     }
                     throw BoardError(message: "this worker already has an in-progress task", isRunningTaskConflict: true)
                 }
+                let filter = number == nil ? "" : " AND seq=? AND member_id IS NULL"
+                var params: [SQLValue] = [.text(streamID)]
+                if let number { params.append(.integer(number)) }
                 if let next = try db.query(
-                    "SELECT id, seq, title, body, attempt, queued_at FROM tasks WHERE stream_id=? AND status='queued' ORDER BY queued_at, id LIMIT 1",
-                    [.text(streamID)],
+                    "SELECT id, seq, title, body, attempt, queued_at FROM tasks WHERE stream_id=? AND status='queued'\(filter) ORDER BY queued_at, id LIMIT 1",
+                    params,
                     map: { ($0.string(0), $0.int(1), $0.string(2), $0.string(3), $0.int(4), $0.string(5)) }
                 ).first {
                     let now = AIBoardTime.utcStamp()
@@ -886,6 +898,9 @@ public final class PipeStore: @unchecked Sendable {
                         id: next.0, seq: next.1, streamID: streamID, title: next.2, body: next.3,
                         status: "running", attempt: nextAttempt, queuedAt: next.5, claimedAt: now, memberID: memberID
                     )
+                }
+                if number != nil {
+                    throw BoardError(message: "task is not available in this stream's To Do")
                 }
                 if wait > 0 && Date() < deadline && !waitingRegistered {
                     try db.run("UPDATE members SET wait_id=?, waiting_until=? WHERE id=?", [.text(waitID), .text(until), .text(memberID)])
