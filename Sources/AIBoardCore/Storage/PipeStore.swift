@@ -164,23 +164,24 @@ public final class PipeStore: @unchecked Sendable {
 
     public static func projectsFromHop(hopBinary: URL = AIBoardPaths.defaultHopBinary) -> ProjectCatalog {
         struct HopEntry: Decodable {
-            let scope: String
+            let domain: String?
+            let scope: String?
             let name: String
             let path: String
             let available: Bool
             let jumpRoot: Bool
 
             enum CodingKeys: String, CodingKey {
-                case scope, name, path, available
+                case domain, scope, name, path, available
                 case jumpRoot = "jump_root"
             }
         }
         var catalog: [String: Project] = [:]
         var errorMessage: String?
-        do {
+        func list(_ arguments: [String]) throws -> [HopEntry] {
             let out = try SubprocessRunner.run(
                 executable: hopBinary,
-                arguments: ["list", "--json", "--all-scopes"],
+                arguments: arguments,
                 captureStderr: true,
                 timeoutSeconds: 5
             )
@@ -188,10 +189,21 @@ public final class PipeStore: @unchecked Sendable {
                 let err = String(decoding: out.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                 throw BoardError(message: err.isEmpty ? "exit status \(out.status)" : err)
             }
-            let entries = try JSONDecoder().decode([HopEntry].self, from: out.stdout)
-            for entry in entries where entry.available && !entry.jumpRoot && entry.scope != "archive" {
-                let key = "\(entry.scope)/\(entry.name)"
-                catalog[key] = Project(id: key, uuid: nil, name: entry.name, scope: entry.scope, path: entry.path, available: true)
+            return try JSONDecoder().decode([HopEntry].self, from: out.stdout)
+        }
+        do {
+            var entries = try list(["list", "--json"])
+            // Before Hop 0.9 the unqualified list covered only the default scope.
+            if let first = entries.first, first.domain == nil, first.scope != nil {
+                entries = try list(["list", "--json", "--all-scopes"])
+            }
+            for entry in entries where entry.available && !entry.jumpRoot {
+                guard let scope = entry.domain ?? entry.scope else {
+                    throw BoardError(message: "missing Hop domain")
+                }
+                guard scope != "archive", !scope.hasSuffix("-archive") else { continue }
+                let key = "\(scope)/\(entry.name)"
+                catalog[key] = Project(id: key, uuid: nil, name: entry.name, scope: scope, path: entry.path, available: true)
             }
         } catch {
             errorMessage = "Hop could not list projects: \(error.localizedDescription)"

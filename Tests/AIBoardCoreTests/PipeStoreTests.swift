@@ -22,6 +22,31 @@ final class PipeStoreTests: XCTestCase {
         return hop
     }
 
+    func testHopDomainCatalogUsesUnqualifiedListAndSkipsArchives() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let hop = tmp.appending(path: "hop")
+        let script = """
+        #!/bin/sh
+        [ "$*" = "list --json" ] || exit 2
+        cat <<'EOF'
+        [
+          {"domain":"personal","name":"demo","path":"/a","available":true,"jump_root":false},
+          {"domain":"work","name":"demo","path":"/b","available":true,"jump_root":false},
+          {"domain":"work-archive","name":"old","path":"/c","available":true,"jump_root":false},
+          {"domain":"personal-archive","name":"old","path":"/d","available":true,"jump_root":false},
+          {"domain":"personal","name":"root","path":"/e","available":true,"jump_root":true},
+          {"domain":"work","name":"offline","path":"/f","available":false,"jump_root":false}
+        ]
+        EOF
+        """
+        try script.write(to: hop, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hop.path)
+        let catalog = PipeStore.projectsFromHop(hopBinary: hop)
+        XCTAssertNil(catalog.hopError)
+        XCTAssertEqual(catalog.projects.map(\.hopKey), ["personal/demo", "work/demo"])
+    }
+
     func testUUIDv7MonotonicOrderAndFormat() {
         var ids: [String] = []
         for _ in 0..<500 {
