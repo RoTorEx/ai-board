@@ -1,7 +1,7 @@
 .PHONY: build test check app install-local reinstall clean
 
 SCRATCH_DIR ?= $(CURDIR)/.build
-VERSION ?= 0.4.0
+VERSION ?= 0.4.1
 INSTALL_DIR ?= /Applications
 
 build:

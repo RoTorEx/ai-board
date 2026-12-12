@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.1] - 2026-12-12
+
+- Set a task prefix when creating a project or click the prefix in the sidebar to change it. AI Board suggests initials from the project name. Changing the prefix affects only new tasks and keeps the project counter running.
+- Search for and copy task keys such as `BS-12`. The app, CLI and MCP server share the same keys. Existing task numbers, UUIDv7 primary keys and foreign key relationships remain intact.
+- Claim a specific To Do task by number or key in the bound worker stream. If the task is unavailable, the worker leaves the queue unchanged.
+
 ## [0.4.0] - 2026-12-12
 
 - Create a project with just a name from **New Project**, the sidebar **+**, or `ai-board stream create-project NAME`. Add tasks immediately in Project Inbox. Empty projects stay visible after restart.
