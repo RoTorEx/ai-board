@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0] - 2026-12-12
+
+- Create a project with just a name from **New Project**, the sidebar **+**, or `ai-board stream create-project NAME`. Add tasks immediately in Project Inbox. Empty projects stay visible after restart.
+- The app, CLI and MCP server use the selected database independently of Hop. Existing project IDs, streams, tickets and sessions remain intact. Projects that only existed in the external catalog no longer appear. Open additional databases in Settings.
+- Bind workers from their intended working directory or pass `--checkout PATH`. The session records the directory and checks its identity on subsequent work. Confirm the directory when binding because projects have no stored checkout.
+- Project listings expose `key` and retain the legacy `hop_key` alias. The `--hop` flag and the `hop_error`, `available` and `path` listing fields have been removed.
+- Drag project and stream UUIDs using the six-dot handles next to **Copy ID**.
+
 ## [0.3.0] - 2026-12-11
 
 - **Universal monotonic RFC 9562 UUIDv7 relational schema (`~/.ai-board/board.db`):**

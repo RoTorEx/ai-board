@@ -4,7 +4,7 @@ import Foundation
 import Security
 
 public enum AIBoardMetadata {
-    public static let version = "0.3.0"
+    public static let version = "0.4.0"
     public static let displayName = "AI Board"
     public static let bundleIdentifier = "com.rotorex.aiboard.desktop"
 }
