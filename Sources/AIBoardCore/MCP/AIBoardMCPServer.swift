@@ -11,14 +11,12 @@ public final class AIBoardMCPServer: @unchecked Sendable {
     public let pipeStore: PipeStore
     public let tacticalStore: TacticalStore
     public let telemetry: WorkerTelemetryService
-    public let hopBinary: URL
 
-    public init(paths: AIBoardPaths = AIBoardPaths(), hopBinary: URL = AIBoardPaths.defaultHopBinary) {
+    public init(paths: AIBoardPaths = AIBoardPaths()) {
         self.paths = paths
         self.pipeStore = PipeStore(paths: paths)
         self.tacticalStore = TacticalStore(paths: paths)
         self.telemetry = WorkerTelemetryService(paths: paths)
-        self.hopBinary = hopBinary
     }
 
     /// Runs the blocking newline-delimited JSON-RPC 2.0 stdio loop until stdin reaches EOF.
@@ -156,8 +154,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
                 vendor: try optString(arguments, "vendor"),
                 sessionName: try optString(arguments, "session_name"),
                 sessionID: try optString(arguments, "session_id"),
-                journalPath: try optString(arguments, "journal"),
-                hopBinary: hopBinary
+                journalPath: try optString(arguments, "journal")
             )
 
         case "status":
@@ -215,7 +212,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             } else if let projRow, includeTasks {
                 let page = try pipeStore.taskPage(db, projectID: projRow.id, streamID: nil, after: after, limit: limit, includeDrafts: true)
                 out["project_id"] = projRow.id
-                out["project"] = projRow.hopKey
+                out["project"] = projRow.key
                 out["tasks"] = page["tasks"]
                 out["cursor"] = page["cursor"]
             }
@@ -279,7 +276,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             } else {
                 throw BoardError(message: "provide 'project' or a project orchestrator 'session'")
             }
-            return try pipeStore.createStream(project: targetProject, name: name, hopBinary: hopBinary)
+            return try pipeStore.createStream(project: targetProject, name: name)
 
         default:
             throw BoardError(message: "unsupported board_session action '\(action)'")
@@ -344,7 +341,7 @@ public final class AIBoardMCPServer: @unchecked Sendable {
             let author = scope?.author ?? session.map { SessionIdentity(vendor: "Agent", sessionName: "Session", sessionID: $0).label } ?? "MCP"
             return try pipeStore.createTask(
                 project: targetProject, streamID: resolvedStreamID,
-                title: title, body: body, request: requestKey, draft: draft, author: author, hopBinary: hopBinary
+                title: title, body: body, request: requestKey, draft: draft, author: author
             )
 
         case "move":

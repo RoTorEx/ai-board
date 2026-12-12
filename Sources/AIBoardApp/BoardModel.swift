@@ -121,19 +121,14 @@ actor BoardService {
         lastSnapshot = nil
     }
 
-    func projects() -> ProjectCatalog {
-        makeStore().projects()
-    }
-
-    /// Registers a Hop project in `projects` (if absent) and returns its persistent UUIDv7 primary key.
-    func ensureProject(_ project: Project) throws -> String {
-        let row = try makeStore().ensureProject(hopKey: project.hopKey, name: project.name, scope: project.scope)
+    func createProject(name: String) throws -> Project {
+        let project = try makeStore().createProject(name: name)
         lastVersion = nil
-        return row.id
+        return project
     }
 
-    func discoverDatabases(projects: [Project], savedCustom: [String]) -> [DiscoveredDatabase] {
-        PipeStore.discoverDatabases(projects: projects, currentDB: dbPath, savedCustom: savedCustom)
+    func discoverDatabases(savedCustom: [String]) -> [DiscoveredDatabase] {
+        PipeStore.discoverDatabases(currentDB: dbPath, savedCustom: savedCustom)
     }
 
     func discoverCLI() -> CLIInstallation {
@@ -195,7 +190,7 @@ actor BoardService {
     }
 
     func createStream(name: String, in project: Project) throws -> String {
-        let res = try makeStore().createStream(project: project.uuid ?? project.hopKey, name: name)
+        let res = try makeStore().createStream(project: project.id, name: name)
         lastVersion = nil
         return (res["id"] as? String) ?? ""
     }
@@ -217,7 +212,7 @@ actor BoardService {
 
     func addTask(title: String, body: String, ready: Bool, project: Project, streamID: String?) throws {
         _ = try makeStore().createTask(
-            project: project.uuid ?? project.hopKey,
+            project: project.id,
             streamID: streamID,
             title: title,
             body: body,
@@ -294,13 +289,12 @@ final class BoardModel: ObservableObject {
     @Published private(set) var cliStatus: CLIInstallation?
     @Published private(set) var projects: [Project] = []
     @Published private(set) var project: Project?
-    @Published private(set) var activeProjectUUID: String?
     @Published var pipeId: String? {
         didSet {
             if oldValue != pipeId {
                 taskFilter = .all
                 searchQuery = ""
-                if let projectKey = project?.hopKey {
+                if let projectKey = project?.key {
                     BoardPreferences.setLastPipe(pipeId, for: projectKey)
                 }
             }
@@ -324,9 +318,7 @@ final class BoardModel: ObservableObject {
     @Published private var taskLimit = taskPageSize
     @Published private var reportLimit = reportPageSize
     @Published private(set) var snapshot: ProjectSnapshot?
-    @Published private(set) var catalogError: String?
     @Published private(set) var refreshError: String?
-    @Published private(set) var loadingProjects = true
 
     init() {
         let explicit = AIBoardPaths.explicitTasksDBFromArguments()?.path
@@ -356,54 +348,32 @@ final class BoardModel: ObservableObject {
         databases.first { $0.path == databasePath }
     }
 
-    /// Persistent UUIDv7 primary key of the currently selected project (auto-registered on open).
-    var projectUUID: String? {
-        snapshot?.projectId ?? activeProjectUUID ?? project?.uuid
-    }
+    var projectUUID: String? { project?.id }
 
     var pipe: ProjectPipe? { snapshot?.pipes.first { $0.id == pipeId } }
     var detail: PipeDetail? { snapshot?.detail.flatMap { $0.id == pipeId ? $0 : nil } }
     var projectTasks: ProjectTaskDetail? { snapshot?.projectTasks }
     var selection: BoardSelection {
-        BoardSelection(project: project?.hopKey, pipe: pipeId, filter: taskFilter, search: searchQuery,
+        BoardSelection(project: project?.id, pipe: pipeId, filter: taskFilter, search: searchQuery,
                        taskLimit: taskLimit, expandedTask: expandedTask, reportLimit: reportLimit)
     }
 
-    var projectsWithPipes: [Project] {
+    var sortedProjects: [Project] {
         let activity = snapshot?.activity ?? [:]
-        return projects.filter { activity[$0.hopKey]?.hasActivity == true }.sorted { lhs, rhs in
-            let la = activity[lhs.hopKey], ra = activity[rhs.hopKey]
+        return projects.sorted { lhs, rhs in
+            let la = activity[lhs.key], ra = activity[rhs.key]
             let lAtt = la?.attentionCount ?? 0, rAtt = ra?.attentionCount ?? 0
             if lAtt != rAtt { return lAtt > rAtt }
             let lAct = la?.activeCount ?? 0, rAct = ra?.activeCount ?? 0
             if lAct != rAct { return lAct > rAct }
             let lUn = la?.unassigned ?? 0, rUn = ra?.unassigned ?? 0
             if lUn != rUn { return lUn > rUn }
-            if lhs.scope != rhs.scope { return lhs.scope < rhs.scope }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
     }
 
-    func loadProjects() async {
-        loadingProjects = true
-        defer { loadingProjects = false }
-        let result = await service.projects()
-        projects = result.projects
-        catalogError = result.hopError
-        if let current = project {
-            self.project = projects.first { $0.hopKey == current.hopKey }
-            if let matched = self.project {
-                if let uuid = matched.uuid { activeProjectUUID = uuid }
-            } else {
-                pipeId = nil
-                activeProjectUUID = nil
-            }
-        }
-        await refreshEnvironment()
-    }
-
     func refreshEnvironment() async {
-        let foundDBs = await service.discoverDatabases(projects: projects, savedCustom: BoardPreferences.customDatabases)
+        let foundDBs = await service.discoverDatabases(savedCustom: BoardPreferences.customDatabases)
         let cli = await service.discoverCLI()
         databases = foundDBs
         cliStatus = cli
@@ -425,12 +395,12 @@ final class BoardModel: ObservableObject {
         await service.selectDatabase(normalized)
         databasePath = normalized
         project = nil
-        activeProjectUUID = nil
         snapshot = nil
         pipeId = nil
         expandedTask = nil
         refreshError = nil
-        await loadProjects()
+        projects = []
+        await refreshEnvironment()
         await refresh()
     }
 
@@ -454,7 +424,6 @@ final class BoardModel: ObservableObject {
 
     func goHome() {
         project = nil
-        activeProjectUUID = nil
         pipeId = nil
         expandedTask = nil
         searchQuery = ""
@@ -462,33 +431,24 @@ final class BoardModel: ObservableObject {
         refreshError = nil
     }
 
-    func select(_ project: Project, preferredPipe: String? = nil) {
-        if self.project?.hopKey == project.hopKey {
-            if pipeId != preferredPipe { pipeId = preferredPipe }
-            if projectUUID == nil {
-                Task { await ensureActiveProjectUUID(project) }
-            }
-            return
-        }
-        snapshot = nil
-        refreshError = nil
-        expandedTask = nil
-        self.project = project
-        activeProjectUUID = project.uuid
-        pipeId = preferredPipe
-        Task { await ensureActiveProjectUUID(project) }
+    func createProject(_ name: String) async throws {
+        let database = databasePath
+        let created = try await service.createProject(name: name)
+        guard databasePath == database else { return }
+        select(created)
+        await refresh()
     }
 
-    private func ensureActiveProjectUUID(_ target: Project) async {
-        do {
-            let uuid = try await service.ensureProject(target)
-            guard self.project?.hopKey == target.hopKey else { return }
-            activeProjectUUID = uuid
-            await refresh()
-        } catch {
-            guard self.project?.hopKey == target.hopKey else { return }
-            refreshError = error.localizedDescription
+    func select(_ project: Project, preferredPipe: String? = nil) {
+        if self.project?.id != project.id {
+            snapshot = nil
+            refreshError = nil
+            expandedTask = nil
+            taskFilter = .all
+            searchQuery = ""
+            self.project = project
         }
+        pipeId = preferredPipe
     }
 
     func selectProjectInbox() {
@@ -497,7 +457,7 @@ final class BoardModel: ObservableObject {
     }
 
     func jumpTo(_ item: AttentionItem) {
-        if let targetProject = projects.first(where: { $0.hopKey == item.project }) {
+        if let targetProject = projects.first(where: { $0.key == item.project }) {
             select(targetProject, preferredPipe: item.pipeId)
             taskFilter = .all
             searchQuery = ""
@@ -515,18 +475,22 @@ final class BoardModel: ObservableObject {
 
     func refresh() async {
         let selection = self.selection
+        let database = databasePath
         do {
             let result = try await service.snapshot(selection)
-            guard !Task.isCancelled, self.selection == selection else { return }
+            guard !Task.isCancelled, databasePath == database, self.selection == selection else { return }
             if snapshot != result { snapshot = result }
-            if let pid = result.projectId { activeProjectUUID = pid }
+            if projects != result.projects {
+                projects = result.projects
+                if let project, !projects.contains(where: { $0.id == project.id }) { goHome() }
+            }
             BoardNotifier.shared.observe(result.attention)
             if let selectedPipe = selection.pipe, !result.pipes.contains(where: { $0.id == selectedPipe }) {
                 pipeId = nil
             }
             if refreshError != nil { refreshError = nil }
         } catch {
-            guard !Task.isCancelled, self.selection == selection else { return }
+            guard !Task.isCancelled, databasePath == database, self.selection == selection else { return }
             if refreshError != error.localizedDescription { refreshError = error.localizedDescription }
         }
     }
@@ -541,7 +505,7 @@ final class BoardModel: ObservableObject {
 
     func create(_ name: String, in project: Project) async throws {
         let id = try await service.createStream(name: name, in: project)
-        if self.project?.hopKey == project.hopKey { pipeId = id }
+        if self.project?.key == project.key { pipeId = id }
         await refresh()
     }
 

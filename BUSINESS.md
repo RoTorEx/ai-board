@@ -11,7 +11,7 @@ AI Board is a native macOS desktop app and bundled CLI (`AI Board.app` + `ai-boa
      - `ai-board` (`AIBoardCLI`) — native CLI executable bundled inside `AI Board.app/Contents/MacOS/ai-board` and linked at `~/.local/bin/ai-board`.
      - `AIBoardCoreTests` — automated XCTest suite covering UUIDv7 monotonicity, projects/streams/tasks, per-project `#seq`, telemetry, 5 client journals, concurrent WAL access, tactical board, and all 4 compacted MCP tools (including a strict `<= 3,600` compact byte schema guard).
 2. **Clean UUIDv7 relational identity & one unified home (`~/.ai-board/`):**
-   - Project discovery reads `hop list --json` across active domains. It preserves the domain/name key, skips unavailable entries, jump roots and archives, and recognizes older scope-based lists.
+   - The selected database owns the flat project list. A name is enough to create a project, including one with no streams or tasks. The original `hop_key` column preserves stable keys for existing boards. Worker sessions record their working directory at bind time and validate its identity on subsequent work.
    - Overridable via `AI_BOARD_HOME` (or per-DB `AI_BOARD_DB`, `AI_BOARD_TACTICAL_DB`, `--db`, `--board-db`, `--tactical-db`).
    - Primary database: `~/.ai-board/board.db` (`AIFL` schema) — normalized `projects`, `streams`, `tasks` (UUIDv7 PK + per-project unique `seq` `#1, #2, #3`), `members`, `reports`, `worker_thoughts`, and `agent_bindings`. Zero prefixed IDs (`P-`/`M-`/`A-`).
    - Tactical terminal database: `~/.ai-board/tactical.db` (`AIBD` schema).

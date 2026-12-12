@@ -9,42 +9,63 @@ final class PipeStoreTests: XCTestCase {
         return dir
     }
 
-    private func makeFakeHop(in dir: URL, projects: [(scope: String, name: String, path: URL)]) throws -> URL {
-        let hop = dir.appending(path: "hop")
-        let entries = projects.map {
-            """
-            {"scope":"\($0.scope)","name":"\($0.name)","path":"\($0.path.path)","available":true,"jump_root":false}
-            """
-        }.joined(separator: ",")
-        let script = "#!/bin/sh\ncat <<'EOF'\n[\(entries)]\nEOF\n"
-        try script.write(to: hop, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hop.path)
-        return hop
-    }
-
-    func testHopDomainCatalogUsesUnqualifiedListAndSkipsArchives() throws {
+    func testDatabaseProjectsSurviveReopenWithoutStreamsOrFolders() throws {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }
-        let hop = tmp.appending(path: "hop")
-        let script = """
-        #!/bin/sh
-        [ "$*" = "list --json" ] || exit 2
-        cat <<'EOF'
-        [
-          {"domain":"personal","name":"demo","path":"/a","available":true,"jump_root":false},
-          {"domain":"work","name":"demo","path":"/b","available":true,"jump_root":false},
-          {"domain":"work-archive","name":"old","path":"/c","available":true,"jump_root":false},
-          {"domain":"personal-archive","name":"old","path":"/d","available":true,"jump_root":false},
-          {"domain":"personal","name":"root","path":"/e","available":true,"jump_root":true},
-          {"domain":"work","name":"offline","path":"/f","available":false,"jump_root":false}
-        ]
-        EOF
-        """
-        try script.write(to: hop, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hop.path)
-        let catalog = PipeStore.projectsFromHop(hopBinary: hop)
-        XCTAssertNil(catalog.hopError)
-        XCTAssertEqual(catalog.projects.map(\.hopKey), ["personal/demo", "work/demo"])
+        let paths = AIBoardPaths(home: tmp.appending(path: "home"))
+        let store = PipeStore(paths: paths)
+        XCTAssertTrue(try store.projects().isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.boardDB.path))
+        XCTAssertThrowsError(try store.createProject(name: "   "))
+        XCTAssertThrowsError(try store.createProject(name: "two\nlines"))
+        let project = try store.createProject(name: "  Идеи / 2026  ")
+        XCTAssertEqual(project.name, "Идеи / 2026")
+        XCTAssertTrue(UUIDv7.isUUID(project.id))
+        XCTAssertThrowsError(try store.createProject(name: "ИДЕИ / 2026"))
+        let reopened = PipeStore(paths: paths)
+        XCTAssertEqual(try reopened.projects(), [project])
+        let db = try reopened.connect(initialize: false)
+        XCTAssertEqual(try reopened.findProject(db, selector: "идеи / 2026"), project)
+        let selection = BoardSelection(project: project.id, pipe: nil, filter: .all, taskLimit: 20, expandedTask: nil, reportLimit: 10)
+        let empty = try reopened.readSnapshot(db, selection: selection)
+        XCTAssertEqual(empty.projects, [project])
+        XCTAssertEqual(empty.activity[project.key]?.hasActivity, false)
+        XCTAssertEqual(empty.projectTasks?.totalCount, 0)
+        let task = try reopened.createTask(project: project.id, title: "First", body: "Test")
+        XCTAssertEqual(task["seq"] as? Int, 1)
+        let snap = try reopened.readSnapshot(db, selection: selection)
+        XCTAssertEqual(snap.projectTasks?.unassignedCount, 1)
+        XCTAssertEqual(snap.projectTasks?.tasks.first?.title, "First")
+        XCTAssertTrue(snap.pipes.isEmpty)
+    }
+
+    func testLegacyKeysAndWorkerDirectoryAreIndependent() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = PipeStore(paths: AIBoardPaths(home: tmp.appending(path: "home")))
+        let first = try store.ensureProject(key: "personal/demo")
+        let second = try store.ensureProject(key: "work/demo")
+        XCTAssertEqual(Set(try store.projects().map(\.id)), [first.id, second.id])
+        let db = try store.connect()
+        XCTAssertThrowsError(try store.findProject(db, selector: "demo"))
+        XCTAssertThrowsError(try store.bindAgent(target: "missing", vendor: "Codex", sessionName: "Agent"))
+        XCTAssertEqual(try store.projects().count, 2)
+        let stream = try XCTUnwrap(store.createStream(project: first.id, name: "Test")["id"] as? String)
+        XCTAssertThrowsError(try store.createTask(project: second.id, streamID: stream, title: "Wrong project", body: "Test"))
+        XCTAssertThrowsError(try store.createTask(project: "unknown", streamID: stream, title: "Unknown project", body: "Test"))
+        let dir = tmp.appending(path: "unrelated")
+        XCTAssertThrowsError(try store.bindAgent(target: stream, checkout: dir, vendor: "Codex", sessionName: "Worker"))
+        let child = dir.appending(path: "child")
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+        let worker = try store.bindAgent(target: stream, checkout: dir, vendor: "Codex", sessionName: "Worker")
+        let session = try XCTUnwrap(worker["session"] as? String)
+        let scope = try store.readBinding(db, session: session)
+        XCTAssertEqual(scope.projectID, first.id)
+        XCTAssertEqual(try store.validateWorkerBinding(db, scope: scope, currentDirectory: child), worker["member_id"] as? String)
+        XCTAssertThrowsError(try store.validateWorkerBinding(db, scope: scope, currentDirectory: tmp))
+        try FileManager.default.moveItem(at: dir, to: tmp.appending(path: "moved"))
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try store.validateWorkerBinding(db, scope: scope, currentDirectory: dir))
     }
 
     func testUUIDv7MonotonicOrderAndFormat() {
@@ -70,22 +91,21 @@ final class PipeStoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tmp) }
         let projDir = tmp.appending(path: "demo-repo")
         try FileManager.default.createDirectory(at: projDir, withIntermediateDirectories: true)
-        let hop = try makeFakeHop(in: tmp, projects: [("personal", "demo-repo", projDir)])
 
         let paths = AIBoardPaths(home: tmp.appending(path: "home"))
         let store = PipeStore(paths: paths)
-        let projRow = try store.ensureProject(hopKey: "personal/demo-repo", name: "demo-repo", scope: "personal")
+        let projRow = try store.ensureProject(key: "personal/demo-repo", name: "demo-repo", scope: "personal")
         XCTAssertTrue(UUIDv7.isUUID(projRow.id))
         // Idempotent ensureProject returns the exact same UUIDv7.
-        XCTAssertEqual(try store.ensureProject(hopKey: "personal/demo-repo").id, projRow.id)
+        XCTAssertEqual(try store.ensureProject(key: "personal/demo-repo").id, projRow.id)
 
-        let streamID = try XCTUnwrap(store.createStream(project: projRow.id, name: "Core", hopBinary: hop)["id"] as? String)
+        let streamID = try XCTUnwrap(store.createStream(project: projRow.id, name: "Core")["id"] as? String)
         XCTAssertTrue(UUIDv7.isUUID(streamID))
 
         // Universal target binding: passing Project UUID binds a project orchestrator; passing Stream UUID binds a worker (or stream orchestrator).
         let projOrch = try store.bindAgent(
             target: projRow.id,
-            vendor: "Claude", sessionName: "PM", sessionID: "orch-proj", hopBinary: hop
+            vendor: "Claude", sessionName: "PM", sessionID: "orch-proj"
         )
         XCTAssertEqual(projOrch["role"] as? String, "orchestrator")
         XCTAssertEqual(projOrch["scope"] as? String, "project")
@@ -95,7 +115,7 @@ final class PipeStoreTests: XCTestCase {
 
         let worker = try store.bindAgent(
             target: streamID, role: "worker", checkout: projDir,
-            vendor: "Codex", sessionName: "W1", sessionID: "w1-sid", hopBinary: hop
+            vendor: "Codex", sessionName: "W1", sessionID: "w1-sid"
         )
         let memberID = try XCTUnwrap(worker["member_id"] as? String)
         XCTAssertTrue(UUIDv7.isUUID(memberID))
@@ -152,20 +172,14 @@ final class PipeStoreTests: XCTestCase {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }
         let projADir = tmp.appending(path: "alpha")
-        let projBDir = tmp.appending(path: "beta")
         try FileManager.default.createDirectory(at: projADir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: projBDir, withIntermediateDirectories: true)
-        let hop = try makeFakeHop(in: tmp, projects: [
-            ("personal", "alpha", projADir),
-            ("personal", "beta", projBDir)
-        ])
         let paths = AIBoardPaths(home: tmp.appending(path: "home"))
         let store = PipeStore(paths: paths)
 
         // 1. Project Alpha gets #1 and #2; Project Beta independently starts at #1!
-        let a1 = try store.createTask(project: "personal/alpha", streamID: nil, title: "Alpha inbox idea", body: "## Goal\nBuild routing", request: "req-1", draft: false, author: "User", hopBinary: hop)
-        let a2 = try store.createTask(project: "personal/alpha", streamID: nil, title: "Alpha second task", body: "Second brief", hopBinary: hop)
-        let b1 = try store.createTask(project: "personal/beta", streamID: nil, title: "Beta first task", body: "Beta brief", hopBinary: hop)
+        let a1 = try store.createTask(project: "personal/alpha", streamID: nil, title: "Alpha inbox idea", body: "## Goal\nBuild routing", request: "req-1", draft: false, author: "User")
+        let a2 = try store.createTask(project: "personal/alpha", streamID: nil, title: "Alpha second task", body: "Second brief")
+        let b1 = try store.createTask(project: "personal/beta", streamID: nil, title: "Beta first task", body: "Beta brief")
 
         let taskID = try XCTUnwrap(a1["id"] as? String)
         let alphaProjID = try XCTUnwrap(a1["project_id"] as? String)
@@ -193,9 +207,9 @@ final class PipeStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.setStatus(taskRef: taskID, status: "running"))
 
         // 2. Create two streams in Alpha and one in Beta.
-        let streamA = try XCTUnwrap(store.createStream(project: alphaProjID, name: "Backend", hopBinary: hop)["id"] as? String)
-        let streamB = try XCTUnwrap(store.createStream(project: alphaProjID, name: "UI", hopBinary: hop)["id"] as? String)
-        let otherProjectStream = try XCTUnwrap(store.createStream(project: "personal/beta", name: "Other", hopBinary: hop)["id"] as? String)
+        let streamA = try XCTUnwrap(store.createStream(project: alphaProjID, name: "Backend")["id"] as? String)
+        let streamB = try XCTUnwrap(store.createStream(project: alphaProjID, name: "UI")["id"] as? String)
+        let otherProjectStream = try XCTUnwrap(store.createStream(project: "personal/beta", name: "Other")["id"] as? String)
 
         // Cross-project move must be rejected.
         XCTAssertThrowsError(try store.moveTask(taskRef: taskID, toStreamSelector: otherProjectStream))
@@ -206,7 +220,7 @@ final class PipeStoreTests: XCTestCase {
         XCTAssertEqual(movedA["status"] as? String, "queued")
 
         // Bind a worker to Stream A, claim the task; moving while running must fail.
-        let worker = try store.bindAgent(target: streamA, role: "worker", checkout: projADir, vendor: "Codex", sessionName: "W1", sessionID: "sid-w1", hopBinary: hop)
+        let worker = try store.bindAgent(target: streamA, role: "worker", checkout: projADir, vendor: "Codex", sessionName: "W1", sessionID: "sid-w1")
         let memberA = try XCTUnwrap(worker["member_id"] as? String)
         let claimed = try XCTUnwrap(store.claim(memberID: memberA))
         XCTAssertEqual(claimed.id, taskID)

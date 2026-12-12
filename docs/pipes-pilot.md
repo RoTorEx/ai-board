@@ -1,5 +1,7 @@
 # Project pipes pilot
 
+Historical pilot results. For the current database-owned project model, see the [quick start](agent-pipes-quickstart.md).
+
 The pilot measures whether an operator can attach a worker once, then let an orchestrator assign work and read reports through the board. The worker must receive a second task after it is already waiting. Its reports must reference the correct task and attempt.
 
 ## Architecture decision

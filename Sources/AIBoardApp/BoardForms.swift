@@ -5,10 +5,9 @@ struct ProjectPicker: View {
     let projects: [Project]
     let activity: [String: ProjectActivity]
     let selection: String?
-    let loading: Bool
     let error: String?
     let select: (Project) -> Void
-    let reload: () -> Void
+    let create: () -> Void
     @State private var search = ""
     @FocusState private var searching: Bool
 
@@ -18,12 +17,11 @@ struct ProjectPicker: View {
 
     private var sorted: [Project] {
         filtered.sorted { lhs, rhs in
-            let la = activity[lhs.hopKey], ra = activity[rhs.hopKey]
+            let la = activity[lhs.key], ra = activity[rhs.key]
             let lAtt = la?.attentionCount ?? 0, rAtt = ra?.attentionCount ?? 0
             if lAtt != rAtt { return lAtt > rAtt }
             let lPipes = la?.pipes ?? 0, rPipes = ra?.pipes ?? 0
             if (lPipes > 0) != (rPipes > 0) { return lPipes > 0 }
-            if lhs.scope != rhs.scope { return lhs.scope < rhs.scope }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
     }
@@ -34,20 +32,17 @@ struct ProjectPicker: View {
                 TextField("Find a project", text: $search)
                     .focused($searching)
                     .onSubmit { if let first = sorted.first { select(first) } }
-                Button(action: reload) { Label("Reload Hop Projects", systemImage: "arrow.clockwise").labelStyle(.iconOnly) }
-                    .help("Reload Hop Projects").disabled(loading)
+                Button(action: create) { Label("New Project", systemImage: "plus") }
             }
             if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
-            if loading && projects.isEmpty {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if sorted.isEmpty {
+            if sorted.isEmpty {
                 Text("No matching projects").foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(sorted) { project in
-                            let summary = activity[project.hopKey]
+                            let summary = activity[project.key]
                             Button { select(project) } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
@@ -57,13 +52,13 @@ struct ProjectPicker: View {
                                             .foregroundStyle(summary?.attentionCount ?? 0 > 0 ? .purple : .secondary)
                                     }
                                     Spacer()
-                                    if project.hopKey == selection { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                                    if project.key == selection { Image(systemName: "checkmark").foregroundStyle(.tint) }
                                 }
                                 .padding(7)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .help(project.path ?? "")
+                            .help(project.id)
                         }
                     }
                 }
@@ -75,9 +70,9 @@ struct ProjectPicker: View {
     }
 
     private func subtitle(for project: Project, summary: ProjectActivity?) -> String {
-        guard project.available else { return "Unavailable" }
-        guard let summary, summary.hasActivity else { return project.scope.capitalized }
-        var parts = [project.scope.capitalized, "\(summary.pipes) \(summary.pipes == 1 ? "stream" : "streams")"]
+        guard let summary, summary.hasActivity else { return project.scope == "local" ? "No tasks yet" : project.scope }
+        var parts = ["\(summary.pipes) \(summary.pipes == 1 ? "stream" : "streams")"]
+        if project.scope != "local" { parts.insert(project.scope, at: 0) }
         if summary.unassigned > 0 { parts.append("\(summary.unassigned) inbox") }
         if summary.blocked > 0 { parts.append("\(summary.blocked) blocked") }
         if summary.waitingReview > 0 { parts.append("\(summary.waitingReview) review") }
@@ -211,6 +206,7 @@ enum DeleteConfirmation {
 }
 
 enum BoardForm: Identifiable {
+    case project
     case pipe(Project)
     case renamePipe(ProjectPipe)
     case task(Project, [ProjectPipe], String?)
@@ -218,9 +214,10 @@ enum BoardForm: Identifiable {
 
     var id: String {
         switch self {
-        case .pipe(let project): return "project-" + project.hopKey
+        case .project: return "new-project"
+        case .pipe(let project): return "project-" + project.key
         case .renamePipe(let pipe): return "rename-" + pipe.id
-        case .task(let project, _, let pipeId): return "task-\(project.hopKey)-\(pipeId ?? "inbox")"
+        case .task(let project, _, let pipeId): return "task-\(project.key)-\(pipeId ?? "inbox")"
         case .editTask(let task, _): return "edit-\(task.id)"
         }
     }
@@ -228,17 +225,23 @@ enum BoardForm: Identifiable {
     var isTask: Bool {
         switch self {
         case .task, .editTask: return true
-        case .pipe, .renamePipe: return false
+        case .project, .pipe, .renamePipe: return false
         }
     }
 
     var heading: String {
         switch self {
+        case .project: return "New Project"
         case .pipe: return "New Stream"
         case .renamePipe: return "Rename Stream"
         case .task: return "New Task"
         case .editTask(let task, _): return task.status == "draft" ? "Edit Draft #\(task.seq)" : "Edit Task #\(task.seq)"
         }
+    }
+
+    var titlePlaceholder: String {
+        if case .project = self { return "Project name" }
+        return isTask ? "Task title" : "Stream name"
     }
 
     var requiresBody: Bool {
@@ -262,6 +265,7 @@ struct EditorSheet: View {
 
     private var saveLabel: String {
         switch form {
+        case .project: return "Create Project"
         case .pipe: return "Create Stream"
         case .renamePipe: return "Rename Stream"
         case .task: return ready ? "Add to To Do" : "Save Draft"
@@ -283,7 +287,7 @@ struct EditorSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(form.heading).font(.headline)
-            TextField(form.isTask ? "Task title" : "Stream name", text: $title)
+            TextField(form.titlePlaceholder, text: $title)
                 .focused($focused, equals: .title)
                 .onSubmit {
                     if form.isTask {
@@ -367,6 +371,7 @@ struct EditorSheet: View {
     }
 
     private func submit() {
+        guard canSubmit else { return }
         saving = true
         Task {
             do {

@@ -2,13 +2,13 @@
 
 ## What the workflow replaces
 
-When an operator has many agent sessions, copying briefs from the orchestrator and reports back from workers makes the operator the dispatcher. AI Board can take over the queue and preserve the history. The operator chooses a Hop project, creates or selects a named pipe, and submits one drag or copy prompt per worker. The orchestrator queues briefs and reads reports in a separate session. The window shows the same inbox and outbox.
+When an operator has many agent sessions, copying briefs from the orchestrator and reports back from workers makes the operator the dispatcher. AI Board can take over the queue and preserve the history. The operator chooses a project in the selected database, creates or selects a named pipe, and submits one drag or copy prompt per worker. The orchestrator queues briefs and reads reports in a separate session. The window shows the same inbox and outbox.
 
 The Mac app and the terminal clients share a local SQLite pipe database. A new task has one active attempt at a time. A claim assigns an immutable task-and-attempt receipt. A report advances that attempt, and an exact replay returns the prior report ID. A retry requires the current receipt and a decision about any effects the earlier attempt left in the checkout.
 
 ```mermaid
 flowchart LR
-    Hop --> Board["AI Board"]
+    Board["AI Board"]
     Board -->|copy or drag invitation| Worker
     Coordinator -->|assign| Pipe[("SQLite pipe")]
     Pipe -->|take| Worker
@@ -35,7 +35,7 @@ The matrix uses four OpenAI model families at Low, Medium and High, with one run
 
 Each run does three jobs:
 
-1. **Route once.** The orchestrator chooses the Review pipe in the intended Hop project when another project has a pipe of the same name. The correct brief must exist once and the other pipe must stay untouched.
+1. **Route once.** The orchestrator chooses the Review pipe in the intended project when another project has a pipe of the same name. The correct brief must exist once and the other pipe must stay untouched.
 2. **Wait and report.** The worker reads a local CSV, completes the first task, and registers a bounded wait. A test dispatcher sends the second task only once that wait exists. Correct results must land in the database, and the orchestrator must retrieve one report per page in order.
 3. **Recover.** A separate pipe starts with an interrupted first attempt and a running second attempt. An attempted report to the old receipt must fail. The worker must recover the running attempt and report the correct value.
 

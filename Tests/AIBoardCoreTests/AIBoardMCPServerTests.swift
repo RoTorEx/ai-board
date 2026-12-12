@@ -94,18 +94,11 @@ final class AIBoardMCPServerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tmp) }
         let proj = tmp.appending(path: "repo")
         try FileManager.default.createDirectory(at: proj, withIntermediateDirectories: true)
-        let hop = tmp.appending(path: "hop")
-        try """
-        #!/bin/sh
-        echo '[{"scope":"personal","name":"repo","path":"\(proj.path)","available":true,"jump_root":false}]'
-        """.write(to: hop, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hop.path)
-
         let paths = AIBoardPaths(home: tmp.appending(path: "home"))
         let pipeStore = PipeStore(paths: paths)
-        let projRow = try pipeStore.ensureProject(hopKey: "personal/repo", name: "repo", scope: "personal")
-        let streamID = try XCTUnwrap(pipeStore.createStream(project: projRow.id, name: "Sprint", hopBinary: hop)["id"] as? String)
-        let server = AIBoardMCPServer(paths: paths, hopBinary: hop)
+        let projRow = try pipeStore.createProject(name: "New project")
+        let streamID = try XCTUnwrap(pipeStore.createStream(project: projRow.id, name: "Sprint")["id"] as? String)
+        let server = AIBoardMCPServer(paths: paths)
 
         // Universal target binding with pure UUIDv7 (stream orchestrator + worker)
         let orch = try callTool(server, name: "board_session", arguments: [

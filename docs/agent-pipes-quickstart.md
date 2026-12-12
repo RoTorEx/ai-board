@@ -4,7 +4,7 @@ Use AI Board to organize project-level tasks and hand work off across one or mor
 
 ## Set up the handoff
 
-1. Open **AI Board** to see your active **Projects** and global summary. Click a project (or press `⌘P` to open any Hop project — it is automatically registered with a persistent UUIDv7). Return to the project list anytime with **`‹ Projects`** (`⌘[`).
+1. Click **New Project** or `+`, enter a name and press Return. The project opens with an empty inbox. Use `⌘P` to search the current database, or `⌘[` to return to **Projects**. Create a stream if a worker will take tasks.
 2. Click **Copy Project ID** in the toolbar (or **Copy Stream ID** inside a stream) — or grab the adjacent **Drag & Drop handle** to drag the pure UUIDv7 directly into any agent chat or terminal:
    - Project Orchestrator: `ai-board agent bind --target <PROJECT_UUID> --vendor Claude --session-name "PM"`
    - Stream Worker: `ai-board agent bind --target <STREAM_UUID> --role worker --vendor Codex --session-name "Backend"`
@@ -14,6 +14,8 @@ Use AI Board to organize project-level tasks and hand work off across one or mor
 5. When a task enters **Waiting for Review** or **Blocked**, it surfaces in **Needs Attention** and the Dock badge. Click **Approve** to mark it done, or **Request Changes…** to append Markdown review feedback to the brief and route it back to **To Do** or directly to an idle worker.
 
 ## Worker commands
+
+Bind only to a project or stream already in the selected database. For a worker, run bind in the intended working directory or pass --checkout PATH. The session records that directory and its identity at bind time. AI Board cannot verify the initial directory against a project path.
 
 ~~~sh
 ai-board agent status "$SESSION"

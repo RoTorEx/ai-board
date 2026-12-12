@@ -59,18 +59,18 @@ struct BoardView: View {
                     }
                 }
                 .keyboardShortcut("p", modifiers: .command)
-                .accessibilityLabel("Browse Hop Projects")
-                .help("Browse all Hop projects (⌘P)")
+                .accessibilityLabel("Browse Projects")
+                .help("Browse all projects (⌘P)")
                 .popover(isPresented: $choosingProject, arrowEdge: .bottom) {
                     ProjectPicker(projects: model.projects,
                                   activity: model.snapshot?.activity ?? [:],
-                                  selection: model.project?.hopKey,
-                                  loading: model.loadingProjects,
-                                  error: model.catalogError) { project in
+                                  selection: model.project?.key,
+                                  error: model.refreshError) { project in
                         model.select(project)
                         choosingProject = false
-                    } reload: {
-                        Task { await model.loadProjects() }
+                    } create: {
+                        choosingProject = false
+                        form = .project
                     }
                 }
             }
@@ -92,7 +92,7 @@ struct BoardView: View {
         }
         .task {
             BoardNotifier.shared.prepare()
-            await model.loadProjects()
+            await model.refreshEnvironment()
         }
         .task(id: RefreshSelection(database: model.databasePath, selection: model.selection, visible: scenePhase != .background)) {
             guard scenePhase != .background else { return }
@@ -104,6 +104,9 @@ struct BoardView: View {
         .sheet(item: $form) { form in
             EditorSheet(form: form) { title, body, ready, selectedPipeId in
                 switch form {
+                case .project:
+                    try await model.createProject(title)
+                    showToast("Created project \(title)")
                 case .pipe(let project):
                     try await model.create(title, in: project)
                     showToast("Created stream \(title)")
@@ -266,21 +269,21 @@ struct BoardView: View {
                 Text("Projects").font(.headline)
                 Spacer()
                 Button {
-                    choosingProject = true
+                    form = .project
                 } label: {
-                    Label("Open Hop Project", systemImage: "plus").labelStyle(.iconOnly)
+                    Label("New Project", systemImage: "plus").labelStyle(.iconOnly)
                 }
                 .buttonStyle(.borderless)
-                .help("Open or add a Hop project (⌘P)")
+                .help("New Project")
             }
             .padding(.horizontal, 14)
             .frame(height: 44)
-            if model.projectsWithPipes.isEmpty {
+            if model.sortedProjects.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("No active projects yet.")
+                    Text("No projects yet.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                    Button("Choose Hop Project…") { choosingProject = true }
+                    Button("New Project") { form = .project }
                         .controlSize(.small)
                 }
                 .padding(.horizontal, 14)
@@ -288,8 +291,8 @@ struct BoardView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 List {
-                    ForEach(model.projectsWithPipes) { project in
-                        let summary = model.snapshot?.activity[project.hopKey]
+                    ForEach(model.sortedProjects) { project in
+                        let summary = model.snapshot?.activity[project.key]
                         Button {
                             model.select(project)
                         } label: {
@@ -304,7 +307,7 @@ struct BoardView: View {
     }
 
     private func projectPipesSidebar(_ project: Project) -> some View {
-        let otherAttention = (model.snapshot?.attention ?? []).filter { $0.project != project.hopKey }.count
+        let otherAttention = (model.snapshot?.attention ?? []).filter { $0.project != project.key }.count
         return VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Button {
@@ -332,7 +335,7 @@ struct BoardView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(project.name).font(.headline).lineLimit(1)
-                    Text(project.available ? project.scope.capitalized : "Unavailable")
+                    Text(project.scope == "local" ? "Project" : project.scope)
                         .font(.caption2).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -344,13 +347,12 @@ struct BoardView: View {
                 .buttonStyle(.borderless)
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .help("New Stream (⇧⌘N)")
-                .disabled(!project.available)
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 8)
             Divider()
 
-            let projectActivity = model.snapshot?.activity[project.hopKey]
+            let projectActivity = model.snapshot?.activity[project.key]
             let inboxSelected = model.pipeId == nil
             Button {
                 model.selectProjectInbox()
@@ -437,6 +439,7 @@ struct BoardView: View {
             HStack(spacing: 6) {
                 Circle().fill(projectIndicatorColor(summary)).frame(width: 7, height: 7).accessibilityHidden(true)
                 Text(project.name).fontWeight(.medium).lineLimit(1)
+                if project.scope != "local" { Text(project.scope).font(.caption).foregroundStyle(.secondary) }
                 Spacer(minLength: 4)
                 if let rev = summary?.waitingReview, rev > 0 { miniCountBadge("\(rev)", color: .purple) }
                 if let blk = summary?.blocked, blk > 0 { miniCountBadge("\(blk)", color: .red) }
@@ -561,7 +564,6 @@ struct BoardView: View {
                 Button { form = .pipe(project) } label: {
                     Label("New Stream", systemImage: "point.3.connected.trianglepath.dotted")
                 }
-                .disabled(!project.available)
                 .help("Create a new stream in \(project.name) (⇧⌘N)")
                 Button { form = .task(project, pipes, nil) } label: {
                     Label("New Task", systemImage: "plus")
@@ -662,7 +664,7 @@ struct BoardView: View {
     private var projectsHomeBoard: some View {
         let activities = Array((model.snapshot?.activity ?? [:]).values)
         let attention = model.snapshot?.attention ?? []
-        let totalProjects = activities.filter { $0.hasActivity }.count
+        let totalProjects = model.projects.count
         let totalPipes = activities.reduce(0) { $0 + $1.pipes }
         let totalInbox = activities.reduce(0) { $0 + $1.unassigned }
         let totalRunning = activities.reduce(0) { $0 + $1.running }
@@ -705,7 +707,7 @@ struct BoardView: View {
                                             .foregroundStyle(accent)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text("#\(item.seq) \(item.title)").font(.callout.weight(.semibold)).lineLimit(1)
-                                            Text("\(item.project.split(separator: "/").last.map(String.init) ?? item.project) · \(item.pipeName)")
+                                            Text("\(model.projects.first(where: { $0.key == item.project })?.name ?? item.project) · \(item.pipeName)")
                                                 .font(.caption).foregroundStyle(.secondary)
                                         }
                                         Spacer()
@@ -727,9 +729,9 @@ struct BoardView: View {
                 }
             } else if totalProjects == 0 {
                 VStack(spacing: 0) {
-                    Placeholder(title: "No Active Projects Yet", icon: "square.grid.2x2",
-                                message: model.catalogError ?? "Click + in the sidebar or press ⌘P to open a Hop project.")
-                    Button("Open Hop Project") { choosingProject = true }.controlSize(.large)
+                    Placeholder(title: "No Projects Yet", icon: "square.grid.2x2",
+                                message: model.refreshError ?? "Create a project to start adding tasks.")
+                    Button("New Project") { form = .project }.controlSize(.large)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {

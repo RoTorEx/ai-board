@@ -19,7 +19,7 @@ struct DatabaseSwitcherView: View {
                     Label("Rescan", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                 }
                 .buttonStyle(.borderless)
-                .help("Rescan ~/.ai-board, legacy paths, and Hop projects")
+                .help("Rescan the default and custom databases")
                 Button("Open File…", action: chooseFile)
                     .controlSize(.small)
             }

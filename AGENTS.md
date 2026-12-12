@@ -2,7 +2,7 @@
 
 AI Board is a single-package Swift 6 macOS application and bundled CLI (`AI Board.app` + `ai-board`) with zero external dependencies, backing two local SQLite boards under `~/.ai-board/` (`AI_BOARD_HOME`):
 
-1. **AI Board (`~/.ai-board/board.db`, `AIFL` UUIDv7 relational schema):** Hop-backed projects (`projects`), work streams (`streams`), project-level and stream-level tasks (`tasks` with UUIDv7 PK + per-project `#seq`), named orchestrator/worker sessions (`members`, `agent_bindings`), task reports (`reports`), live worker telemetry & sanitized thought feeds (`worker_thoughts`), built-in zero-dependency stdio MCP server (`ai-board mcp`), multi-location database discovery, live `DistributedNotificationCenter` sync, and the native SwiftUI window.
+1. **AI Board (`~/.ai-board/board.db`, `AIFL` UUIDv7 relational schema):** Database-owned projects (`projects`), work streams (`streams`), project-level and stream-level tasks (`tasks` with UUIDv7 PK + per-project `#seq`), named orchestrator/worker sessions (`members`, `agent_bindings`), task reports (`reports`), live worker telemetry & sanitized thought feeds (`worker_thoughts`), built-in zero-dependency stdio MCP server (`ai-board mcp`), multi-location database discovery, live `DistributedNotificationCenter` sync, and the native SwiftUI window.
    - Core library (`Sources/AIBoardCore/`):
      - `Config/AIBoardPaths.swift` — unified `~/.ai-board/` home (`board.db` + `tactical.db`), bundled CLI & symlink paths
      - `Runtime/AIBoardRuntime.swift` — version metadata, monotonic RFC 9562 `UUIDv7`, `DistributedNotificationCenter` IPC, time helpers, leak-free subprocess runner, SHA-256 hashing

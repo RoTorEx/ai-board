@@ -182,18 +182,7 @@ struct AIBoardCLI {
         }
 
         if action == "projects" {
-            let cat = store.projects()
-            let projs: [[String: Any]] = cat.projects.map {
-                [
-                    "id": $0.uuid ?? NSNull(),
-                    "hop_key": $0.hopKey,
-                    "name": $0.name,
-                    "scope": $0.scope,
-                    "path": $0.path ?? NSNull(),
-                    "available": $0.available
-                ]
-            }
-            emitJSON(["projects": projs, "hop_error": (cat.hopError as Any?) ?? NSNull()] as [String: Any])
+            emitJSON(["projects": try store.projects().map(\.json)])
             return
         }
 
@@ -497,35 +486,28 @@ struct AIBoardCLI {
 
     private static func handleStream(_ args: [String], paths: AIBoardPaths) throws {
         guard let action = args.first else {
-            throw BoardError(message: "missing stream subcommand (use: projects, ensure-project, create, rename, delete, clear-done, list, create-task, enqueue, move-task, set-readiness, edit-task, set-status, request-changes, delete-task, detach-agent, detach-orchestrator, claim, current, report, reports, retry)")
+            throw BoardError(message: "missing stream subcommand (use: projects, create-project, ensure-project, create, rename, delete, clear-done, list, create-task, enqueue, move-task, set-readiness, edit-task, set-status, request-changes, delete-task, detach-agent, detach-orchestrator, claim, current, report, reports, retry)")
         }
         let rest = Array(args.dropFirst())
         let store = PipeStore(paths: paths)
 
         switch action {
         case "projects":
-            let f = try parseFlags(rest, valueFlags: ["--hop"])
-            let hop = f.values["--hop"].map(AIBoardPaths.standardize) ?? AIBoardPaths.defaultHopBinary
-            let cat = store.projects(hopBinary: hop)
-            let projs: [[String: Any]] = cat.projects.map {
-                [
-                    "id": $0.uuid ?? NSNull(),
-                    "hop_key": $0.hopKey,
-                    "name": $0.name,
-                    "scope": $0.scope,
-                    "path": $0.path ?? NSNull(),
-                    "available": $0.available
-                ]
-            }
-            emitJSON(["projects": projs, "hop_error": (cat.hopError as Any?) ?? NSNull()] as [String: Any])
+            _ = try parseFlags(rest)
+            emitJSON(["projects": try store.projects().map(\.json)])
+
+        case "create-project":
+            let f = try parseFlags(rest)
+            guard f.positionals.count == 1 else { throw BoardError(message: "use: stream create-project NAME") }
+            emitJSON(try store.createProject(name: f.positionals[0]).json)
 
         case "ensure-project":
             let f = try parseFlags(rest, valueFlags: ["--name", "--scope"])
-            guard let hopKey = f.positionals.first else {
-                throw BoardError(message: "use: stream ensure-project HOP_KEY [--name NAME] [--scope SCOPE]")
+            guard let key = f.positionals.first else {
+                throw BoardError(message: "use: stream ensure-project KEY [--name NAME] [--scope SCOPE]")
             }
-            let row = try store.ensureProject(hopKey: hopKey, name: f.values["--name"], scope: f.values["--scope"])
-            emitJSON(["id": row.id, "hop_key": row.hopKey, "name": row.name, "scope": row.scope])
+            let row = try store.ensureProject(key: key, name: f.values["--name"], scope: f.values["--scope"])
+            emitJSON(row.json)
 
         case "create":
             let f = try parseFlags(rest)
@@ -911,7 +893,8 @@ struct AIBoardCLI {
           ai-board agent status|take|resume|report ...   Operate a bound worker session
           ai-board agent assign|move|tasks|reports|peek  Orchestrate project/stream tasks & live telemetry
           ai-board agent pulse --session-id ID --event   Fast-path fail-open live hook pulse
-          ai-board stream create|list|create-task ...    Manage projects, streams, and UUIDv7 tasks
+          ai-board stream create-project NAME            Create a project in the selected database
+          ai-board stream projects|create|list|create-task ...    Manage projects, streams, and tasks
           ai-board [list|business|show|add|set|done ...] Tactical board CLI (tactical.db)
           ai-board import-legacy [--from DIR]            Copy legacy tactical DB safely into ~/.ai-board/
         """)

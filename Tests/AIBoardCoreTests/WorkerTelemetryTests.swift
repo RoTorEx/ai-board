@@ -9,32 +9,20 @@ final class WorkerTelemetryTests: XCTestCase {
         return dir
     }
 
-    private func makeFakeHop(in dir: URL, projectDir: URL) throws -> URL {
-        let hop = dir.appending(path: "hop")
-        let script = """
-        #!/bin/sh
-        echo '[{"scope":"personal","name":"demo","path":"\(projectDir.path)","available":true,"jump_root":false}]'
-        """
-        try script.write(to: hop, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hop.path)
-        return hop
-    }
-
     func testIncrementalPulseLifecycleDedupeCapClipAndCanaryStrip() throws {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }
         let projDir = tmp.appending(path: "demo")
         try FileManager.default.createDirectory(at: projDir, withIntermediateDirectories: true)
-        let hop = try makeFakeHop(in: tmp, projectDir: projDir)
 
         let paths = AIBoardPaths(home: tmp.appending(path: "home"))
         let store = PipeStore(paths: paths)
         let telemetry = WorkerTelemetryService(paths: paths)
 
-        let streamID = try XCTUnwrap(store.createStream(project: "personal/demo", name: "Core", hopBinary: hop)["id"] as? String)
+        let streamID = try XCTUnwrap(store.createStream(project: "personal/demo", name: "Core")["id"] as? String)
         let bound = try store.bindAgent(
             target: streamID, role: "worker", checkout: projDir,
-            vendor: "Claude", sessionName: "W1", sessionID: "claude-live-1", hopBinary: hop
+            vendor: "Claude", sessionName: "W1", sessionID: "claude-live-1"
         )
         let member = try XCTUnwrap(bound["member_id"] as? String)
         let db = try store.connect(initialize: false)
@@ -122,7 +110,6 @@ final class WorkerTelemetryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tmp) }
         let projDir = tmp.appending(path: "demo")
         try FileManager.default.createDirectory(at: projDir, withIntermediateDirectories: true)
-        let hop = try makeFakeHop(in: tmp, projectDir: projDir)
 
         let canary = "HUGE_STDOUT_LEAK_TOKEN_XYZ"
         let now = AIBoardTime.parseISO8601("2026-12-10T18:05:00Z")!
@@ -190,7 +177,7 @@ final class WorkerTelemetryTests: XCTestCase {
         let paths = AIBoardPaths(home: tmp.appending(path: "home"))
         let store = PipeStore(paths: paths)
         let telemetry = WorkerTelemetryService(paths: paths)
-        let streamID = try XCTUnwrap(store.createStream(project: "personal/demo", name: "Clients", hopBinary: hop)["id"] as? String)
+        let streamID = try XCTUnwrap(store.createStream(project: "personal/demo", name: "Clients")["id"] as? String)
         let db = try store.connect(initialize: false)
 
         for fx in fixtures {
@@ -199,7 +186,7 @@ final class WorkerTelemetryTests: XCTestCase {
             let bound = try store.bindAgent(
                 target: streamID, role: "worker", checkout: projDir,
                 vendor: fx.client.capitalized, sessionName: fx.client, sessionID: "sid-\(fx.client)",
-                journalPath: file.path, hopBinary: hop
+                journalPath: file.path
             )
             let m = try XCTUnwrap(bound["member_id"] as? String)
 
@@ -226,14 +213,13 @@ final class WorkerTelemetryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tmp) }
         let projDir = tmp.appending(path: "demo")
         try FileManager.default.createDirectory(at: projDir, withIntermediateDirectories: true)
-        let hop = try makeFakeHop(in: tmp, projectDir: projDir)
 
         let paths = AIBoardPaths(home: tmp.appending(path: "home"))
         let store = PipeStore(paths: paths)
-        let streamID = try XCTUnwrap(store.createStream(project: "personal/demo", name: "WAL", hopBinary: hop)["id"] as? String)
+        let streamID = try XCTUnwrap(store.createStream(project: "personal/demo", name: "WAL")["id"] as? String)
         let bound = try store.bindAgent(
             target: streamID, role: "worker", checkout: projDir,
-            vendor: "Codex", sessionName: "stress", sessionID: "sid-wal", hopBinary: hop
+            vendor: "Codex", sessionName: "stress", sessionID: "sid-wal"
         )
         let memberID = try XCTUnwrap(bound["member_id"] as? String)
         let db = try store.connect(initialize: false)

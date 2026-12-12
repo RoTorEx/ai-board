@@ -141,13 +141,6 @@ public final class PipeStore: @unchecked Sendable {
 
     // MARK: - Internal Row Types
 
-    public struct ProjectRow: Sendable, Equatable {
-        public let id: String
-        public let hopKey: String
-        public let name: String
-        public let scope: String
-    }
-
     public struct StreamRow: Sendable, Equatable {
         public let id: String
         public let projectID: String
@@ -156,137 +149,95 @@ public final class PipeStore: @unchecked Sendable {
     }
 
     public enum ResolvedTarget: Sendable, Equatable {
-        case project(ProjectRow)
+        case project(Project)
         case stream(StreamRow)
     }
 
-    // MARK: - Hop Catalog & Projects
+    // MARK: - Projects
 
-    public static func projectsFromHop(hopBinary: URL = AIBoardPaths.defaultHopBinary) -> ProjectCatalog {
-        struct HopEntry: Decodable {
-            let domain: String?
-            let scope: String?
-            let name: String
-            let path: String
-            let available: Bool
-            let jumpRoot: Bool
-
-            enum CodingKeys: String, CodingKey {
-                case domain, scope, name, path, available
-                case jumpRoot = "jump_root"
-            }
-        }
-        var catalog: [String: Project] = [:]
-        var errorMessage: String?
-        func list(_ arguments: [String]) throws -> [HopEntry] {
-            let out = try SubprocessRunner.run(
-                executable: hopBinary,
-                arguments: arguments,
-                captureStderr: true,
-                timeoutSeconds: 5
-            )
-            guard out.status == 0 else {
-                let err = String(decoding: out.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                throw BoardError(message: err.isEmpty ? "exit status \(out.status)" : err)
-            }
-            return try JSONDecoder().decode([HopEntry].self, from: out.stdout)
-        }
-        do {
-            var entries = try list(["list", "--json"])
-            // Before Hop 0.9 the unqualified list covered only the default scope.
-            if let first = entries.first, first.domain == nil, first.scope != nil {
-                entries = try list(["list", "--json", "--all-scopes"])
-            }
-            for entry in entries where entry.available && !entry.jumpRoot {
-                guard let scope = entry.domain ?? entry.scope else {
-                    throw BoardError(message: "missing Hop domain")
-                }
-                guard scope != "archive", !scope.hasSuffix("-archive") else { continue }
-                let key = "\(scope)/\(entry.name)"
-                catalog[key] = Project(id: key, uuid: nil, name: entry.name, scope: scope, path: entry.path, available: true)
-            }
-        } catch {
-            errorMessage = "Hop could not list projects: \(error.localizedDescription)"
-        }
-        let sorted = catalog.values.sorted {
-            if $0.scope != $1.scope { return $0.scope < $1.scope }
-            return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-        }
-        return ProjectCatalog(projects: sorted, hopError: errorMessage)
+    // Keep the original SQL column name so existing boards and bindings need no migration.
+    private static func projectRow(_ row: SQLiteRow) -> Project {
+        Project(id: row.string(0), key: row.string(1), name: row.string(2), scope: row.string(3))
     }
 
-    public func projects(hopBinary: URL = AIBoardPaths.defaultHopBinary) -> ProjectCatalog {
-        let hop = Self.projectsFromHop(hopBinary: hopBinary)
-        var byKey: [String: Project] = Dictionary(uniqueKeysWithValues: hop.projects.map { ($0.hopKey, $0) })
-
-        if FileManager.default.fileExists(atPath: paths.boardDB.path),
-           let conn = try? SQLiteConnection.openQueryOnly(path: paths.boardDB.path, applicationID: Self.applicationID, busyTimeoutMs: 500),
-           let rows = try? conn.query("SELECT id, hop_key, name, scope FROM projects", map: { ($0.string(0), $0.string(1), $0.string(2), $0.string(3)) }) {
-            for (uuid, hopKey, name, scope) in rows {
-                if let existing = byKey[hopKey] {
-                    byKey[hopKey] = Project(id: existing.hopKey, uuid: uuid, name: existing.name, scope: existing.scope, path: existing.path, available: existing.available)
-                } else {
-                    byKey[hopKey] = Project(id: hopKey, uuid: uuid, name: name, scope: scope, path: nil, available: false)
-                }
-            }
-        }
-        let sorted = byKey.values.sorted {
-            if $0.scope != $1.scope { return $0.scope < $1.scope }
-            return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-        }
-        return ProjectCatalog(projects: sorted, hopError: hop.hopError)
+    private func readProjects(_ db: SQLiteConnection) throws -> [Project] {
+        try db.query("SELECT id, hop_key, name, scope FROM projects ORDER BY name COLLATE NOCASE, scope, id", map: Self.projectRow)
     }
 
-    /// Idempotently registers a Hop project in `projects` and returns its persistent UUIDv7 `id`.
+    public func projects() throws -> [Project] {
+        guard FileManager.default.fileExists(atPath: paths.boardDB.path) else { return [] }
+        let db = try SQLiteConnection.openQueryOnly(path: paths.boardDB.path, applicationID: Self.applicationID)
+        return try readProjects(db)
+    }
+
+    public func createProject(name rawName: String) throws -> Project {
+        let name = try DomainValidation.cleanLine(rawName, field: "project name")
+        guard !UUIDv7.isUUID(name) else {
+            throw BoardError(message: "Choose a project name other than a UUID.")
+        }
+        let db = try connect()
+        let project = try db.transaction(write: true) {
+            guard try findProject(db, selector: name) == nil else {
+                throw BoardError(message: "A project named '\(name)' already exists.")
+            }
+            return try insertProject(db, key: name, name: name, scope: "local")
+        }
+        AIBoardIPC.postBoardChanged()
+        return project
+    }
+
+    /// Idempotent CLI registration also accepts existing scoped keys.
     @discardableResult
-    public func ensureProject(hopKey rawKey: String, name rawName: String? = nil, scope rawScope: String? = nil) throws -> ProjectRow {
+    public func ensureProject(key rawKey: String, name: String? = nil, scope: String? = nil) throws -> Project {
         let key = try DomainValidation.cleanLine(rawKey, field: "project")
-        let parts = key.split(separator: "/", maxSplits: 1).map(String.init)
-        let derivedScope = rawScope ?? (parts.count == 2 ? parts[0] : "local")
-        let derivedName = rawName ?? (parts.count == 2 ? parts[1] : key)
-        let db = try connect(initialize: true)
-        return try db.transaction(write: true) {
-            try ensureProjectInTransaction(db, selector: key, name: derivedName, scope: derivedScope)
+        let db = try connect()
+        let project = try db.transaction(write: true) {
+            try ensureProjectInTransaction(db, selector: key, name: name, scope: scope)
         }
+        AIBoardIPC.postBoardChanged()
+        return project
     }
 
-    private func ensureProjectInTransaction(_ db: SQLiteConnection, selector: String, name: String? = nil, scope: String? = nil) throws -> ProjectRow {
-        if let existing = try findProject(db, selector: selector) {
-            return existing
+    private func ensureProjectInTransaction(_ db: SQLiteConnection, selector: String, name: String? = nil, scope: String? = nil) throws -> Project {
+        if let existing = try findProject(db, selector: selector) { return existing }
+        guard !UUIDv7.isUUID(selector) else {
+            throw BoardError(message: "unknown project UUID '\(selector)'")
         }
         let parts = selector.split(separator: "/", maxSplits: 1).map(String.init)
-        let finalScope = scope ?? (parts.count == 2 ? parts[0] : "local")
-        let finalName = name ?? (parts.count == 2 ? parts[1] : selector)
+        return try insertProject(db, key: selector, name: name ?? (parts.count == 2 ? parts[1] : selector),
+                                 scope: scope ?? (parts.count == 2 ? parts[0] : "local"))
+    }
+
+    private func insertProject(_ db: SQLiteConnection, key: String, name: String, scope: String) throws -> Project {
         let id = UUIDv7.generate()
         try db.run(
             "INSERT INTO projects(id, hop_key, name, scope, created_at) VALUES (?,?,?,?,?)",
-            [.text(id), .text(selector), .text(finalName), .text(finalScope), .text(AIBoardTime.utcStamp())]
+            [.text(id), .text(key), .text(name), .text(scope), .text(AIBoardTime.utcStamp())]
         )
-        return ProjectRow(id: id, hopKey: selector, name: finalName, scope: finalScope)
+        return Project(id: id, key: key, name: name, scope: scope)
     }
 
-    public func findProject(_ db: SQLiteConnection, selector rawSelector: String) throws -> ProjectRow? {
+    public func findProject(_ db: SQLiteConnection, selector rawSelector: String) throws -> Project? {
         let selector = rawSelector.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !selector.isEmpty else { return nil }
         if UUIDv7.isUUID(selector) {
             return try db.query(
                 "SELECT id, hop_key, name, scope FROM projects WHERE id=?",
                 [.text(selector.lowercased())],
-                map: { ProjectRow(id: $0.string(0), hopKey: $0.string(1), name: $0.string(2), scope: $0.string(3)) }
+                map: Self.projectRow
             ).first
         }
         if let exact = try db.query(
             "SELECT id, hop_key, name, scope FROM projects WHERE hop_key=?",
             [.text(selector)],
-            map: { ProjectRow(id: $0.string(0), hopKey: $0.string(1), name: $0.string(2), scope: $0.string(3)) }
+            map: Self.projectRow
         ).first {
             return exact
         }
-        let matches = try db.query(
-            "SELECT id, hop_key, name, scope FROM projects WHERE LOWER(name)=LOWER(?)",
-            [.text(selector)],
-            map: { ProjectRow(id: $0.string(0), hopKey: $0.string(1), name: $0.string(2), scope: $0.string(3)) }
-        )
+        // SQLite's built-in LOWER only handles ASCII. Match the creation rule for all scripts.
+        let matches = try readProjects(db).filter {
+            $0.name.caseInsensitiveCompare(selector) == .orderedSame || $0.key.caseInsensitiveCompare(selector) == .orderedSame
+        }
         if matches.count == 1 { return matches[0] }
         if matches.count > 1 {
             throw BoardError(message: "project '\(selector)' is ambiguous; pass its UUID or scope/name")
@@ -325,7 +276,7 @@ public final class PipeStore: @unchecked Sendable {
         ).first
     }
 
-    /// Universal target lookup: resolves any UUIDv7 (or Hop key) into a Project or a Stream.
+    /// Universal target lookup: resolves any UUIDv7 (or project key) into a Project or a Stream.
     public func resolveTarget(_ db: SQLiteConnection, selector rawSelector: String) throws -> ResolvedTarget? {
         let selector = rawSelector.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !selector.isEmpty else { return nil }
@@ -382,26 +333,13 @@ public final class PipeStore: @unchecked Sendable {
 
     // MARK: - Stream Lifecycle
 
-    public func createStream(project projectSelector: String, name rawName: String, hopBinary: URL = AIBoardPaths.defaultHopBinary) throws -> [String: Any] {
+    public func createStream(project projectSelector: String, name rawName: String) throws -> [String: Any] {
         let name = try DomainValidation.cleanLine(rawName, field: "stream name")
         let cleanedProj = try DomainValidation.cleanLine(projectSelector, field: "project")
         let db = try connect(initialize: true)
 
-        let result: (streamID: String, project: ProjectRow) = try db.transaction(write: true) {
-            let proj: ProjectRow
-            if let existing = try findProject(db, selector: cleanedProj) {
-                proj = existing
-            } else {
-                guard !UUIDv7.isUUID(cleanedProj) else {
-                    throw BoardError(message: "unknown project UUID '\(cleanedProj)'")
-                }
-                let hopCatalog = Self.projectsFromHop(hopBinary: hopBinary).projects
-                if let match = hopCatalog.first(where: { $0.hopKey == cleanedProj || $0.name.caseInsensitiveCompare(cleanedProj) == .orderedSame }) {
-                    proj = try ensureProjectInTransaction(db, selector: match.hopKey, name: match.name, scope: match.scope)
-                } else {
-                    proj = try ensureProjectInTransaction(db, selector: cleanedProj)
-                }
-            }
+        let result: (streamID: String, project: Project) = try db.transaction(write: true) {
+            let proj = try ensureProjectInTransaction(db, selector: cleanedProj)
             let streamID = UUIDv7.generate()
             do {
                 try db.run(
@@ -409,7 +347,7 @@ public final class PipeStore: @unchecked Sendable {
                     [.text(streamID), .text(proj.id), .text(name), .text(AIBoardTime.utcStamp())]
                 )
             } catch {
-                throw BoardError(message: "a stream named '\(name)' already exists in \(proj.hopKey)")
+                throw BoardError(message: "a stream named '\(name)' already exists in \(proj.key)")
             }
             return (streamID, proj)
         }
@@ -417,7 +355,7 @@ public final class PipeStore: @unchecked Sendable {
         return [
             "id": result.streamID,
             "project_id": result.project.id,
-            "project": result.project.hopKey,
+            "project": result.project.key,
             "name": name
         ]
     }
@@ -536,8 +474,7 @@ public final class PipeStore: @unchecked Sendable {
         body rawBody: String,
         request rawRequest: String? = nil,
         draft: Bool = false,
-        author: String = "User",
-        hopBinary: URL = AIBoardPaths.defaultHopBinary
+        author: String = "User"
     ) throws -> [String: Any] {
         let title = try DomainValidation.cleanLine(rawTitle, field: "task title")
         let body = try DomainValidation.validateBody(rawBody, allowEmpty: draft)
@@ -550,38 +487,22 @@ public final class PipeStore: @unchecked Sendable {
 
         let db = try connect(initialize: true)
         let outcome: (id: String, seq: Int, projectID: String, projectKey: String, streamID: String?) = try db.transaction(write: true) {
-            let proj: ProjectRow
+            let proj: Project
             let resolvedStreamID: String?
 
             if let cleanedStream {
-                if let stream = try findStream(db, selector: cleanedStream) {
-                    if let cleanedProject, let explicitProj = try findProject(db, selector: cleanedProject), explicitProj.id != stream.projectID {
-                        throw BoardError(message: "target stream belongs to another project")
-                    }
-                    proj = ProjectRow(id: stream.projectID, hopKey: stream.projectKey, name: "", scope: "")
-                    resolvedStreamID = stream.id
-                } else if let cleanedProject, let explicitProj = try findProject(db, selector: cleanedProject),
-                          let stream = try findStream(db, selector: cleanedStream, projectID: explicitProj.id) {
-                    proj = explicitProj
-                    resolvedStreamID = stream.id
-                } else {
-                    throw BoardError(message: "unknown stream '\(cleanedStream)'")
+                let explicit = try cleanedProject.flatMap { try findProject(db, selector: $0) }
+                guard let stream = try findStream(db, selector: cleanedStream, projectID: explicit?.id) else {
+                    throw BoardError(message: "unknown stream '\(cleanedStream)' in this project")
                 }
+                guard let owner = try findProject(db, selector: stream.projectID),
+                      cleanedProject == nil || explicit?.id == owner.id else {
+                    throw BoardError(message: "target stream belongs to another project")
+                }
+                proj = owner
+                resolvedStreamID = stream.id
             } else {
-                let pSel = cleanedProject!
-                if let existing = try findProject(db, selector: pSel) {
-                    proj = existing
-                } else {
-                    guard !UUIDv7.isUUID(pSel) else {
-                        throw BoardError(message: "unknown project UUID '\(pSel)'")
-                    }
-                    let hopCatalog = Self.projectsFromHop(hopBinary: hopBinary).projects
-                    if let match = hopCatalog.first(where: { $0.hopKey == pSel || $0.name.caseInsensitiveCompare(pSel) == .orderedSame }) {
-                        proj = try ensureProjectInTransaction(db, selector: match.hopKey, name: match.name, scope: match.scope)
-                    } else {
-                        proj = try ensureProjectInTransaction(db, selector: pSel)
-                    }
-                }
+                proj = try ensureProjectInTransaction(db, selector: cleanedProject!)
                 resolvedStreamID = nil
             }
 
@@ -598,7 +519,7 @@ public final class PipeStore: @unchecked Sendable {
                     if prior.2 != title || prior.3 != body {
                         throw BoardError(message: "this assignment request already has different task text")
                     }
-                    return (prior.0, prior.1, proj.id, proj.hopKey, prior.4)
+                    return (prior.0, prior.1, proj.id, proj.key, prior.4)
                 }
             }
 
@@ -622,7 +543,7 @@ public final class PipeStore: @unchecked Sendable {
                     [.text(scopeKey), .text(request), .text(taskID)]
                 )
             }
-            return (taskID, nextSeq, proj.id, proj.hopKey, resolvedStreamID)
+            return (taskID, nextSeq, proj.id, proj.key, resolvedStreamID)
         }
         AIBoardIPC.postBoardChanged()
         return [
@@ -1124,8 +1045,7 @@ public final class PipeStore: @unchecked Sendable {
         vendor rawVendor: String? = nil,
         sessionName rawSessionName: String? = nil,
         sessionID rawSessionID: String? = nil,
-        journalPath: String? = nil,
-        hopBinary: URL = AIBoardPaths.defaultHopBinary
+        journalPath: String? = nil
     ) throws -> [String: Any] {
         let chosen = target ?? streamSelector ?? projectSelector
         guard let chosen, !chosen.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -1134,23 +1054,8 @@ public final class PipeStore: @unchecked Sendable {
 
         let db = try connect(initialize: true)
         let dbIdentity = db.identity.jsonArray
-        let resolvedTarget: ResolvedTarget
-
-        if let found = try resolveTarget(db, selector: chosen) {
-            resolvedTarget = found
-        } else if !UUIDv7.isUUID(chosen) {
-            // Try matching an unregistered Hop project key/name for convenience.
-            let hopCatalog = Self.projectsFromHop(hopBinary: hopBinary).projects
-            let matches = hopCatalog.filter { $0.hopKey == chosen || $0.name.caseInsensitiveCompare(chosen) == .orderedSame }
-            guard let match = matches.first, matches.count == 1 else {
-                throw BoardError(message: "unknown target '\(chosen)'; pass a project or stream UUID")
-            }
-            let proj = try db.transaction(write: true) {
-                try ensureProjectInTransaction(db, selector: match.hopKey, name: match.name, scope: match.scope)
-            }
-            resolvedTarget = .project(proj)
-        } else {
-            throw BoardError(message: "unknown target UUID '\(chosen)'")
+        guard let resolvedTarget = try resolveTarget(db, selector: chosen) else {
+            throw BoardError(message: "unknown target '\(chosen)'; pass a project or stream UUID")
         }
 
         let finalRole: String
@@ -1177,7 +1082,7 @@ public final class PipeStore: @unchecked Sendable {
         switch resolvedTarget {
         case .project(let proj):
             let scope = AgentBindingScope(
-                database: dbIdentity, projectID: proj.id, project: proj.hopKey, role: "orchestrator",
+                database: dbIdentity, projectID: proj.id, project: proj.key, role: "orchestrator",
                 streamID: nil, memberID: nil, author: identity.label,
                 vendor: vendor, sessionName: sessionName, sessionID: externalID, attachedAt: now
             )
@@ -1191,7 +1096,7 @@ public final class PipeStore: @unchecked Sendable {
                 "role": "orchestrator",
                 "scope": "project",
                 "project_id": proj.id,
-                "project": proj.hopKey,
+                "project": proj.key,
                 "author": identity.label
             ]
 
@@ -1219,8 +1124,7 @@ public final class PipeStore: @unchecked Sendable {
                 ]
             }
 
-            // Worker binding: verify project checkout via Hop (or explicit checkout path).
-            let verified = try verifyCheckout(projectKey: stream.projectKey, checkout: checkout, hopBinary: hopBinary)
+            let verified = try verifyCheckout(checkout)
             let memberID: String = try db.transaction(write: true) {
                 if let existing = try db.scalarText(
                     "SELECT id FROM members WHERE stream_id=? AND vendor=? AND session_id=? AND detached_at IS NULL",
@@ -1445,9 +1349,7 @@ public final class PipeStore: @unchecked Sendable {
         let telemetry = WorkerTelemetryService(paths: paths)
         return try db.transaction(write: false) {
             let projRow = try project.flatMap { try findProject(db, selector: $0) }
-            let projRows = try db.query("SELECT id, hop_key, name, scope FROM projects ORDER BY scope, name COLLATE NOCASE") {
-                ["id": $0.string(0), "hop_key": $0.string(1), "name": $0.string(2), "scope": $0.string(3)] as [String: Any]
-            }
+            let projRows = try readProjects(db).map(\.json)
             let streamWhere = projRow != nil ? "WHERE s.project_id=?" : ""
             let streamParams: [SQLValue] = projRow.map { [.text($0.id)] } ?? []
             var streams: [[String: Any]] = try db.query(
@@ -1520,7 +1422,8 @@ public final class PipeStore: @unchecked Sendable {
             let projRow = try selection.project.flatMap { try findProject(db, selector: $0) }
             let streams = try projRow.map { try readStreams(db, project: $0, now: now) } ?? []
             let projectOrchs = try projRow.map { try readOrchestrators(db, projectID: $0.id, streamID: nil) } ?? []
-            let activity = try readProjectActivities(db)
+            let projects = try readProjects(db)
+            let activity = try readProjectActivities(db, projects: projects)
             let attention = try readAttentionItems(db)
 
             let detail: PipeDetail? = try selection.pipe.flatMap { id in
@@ -1535,6 +1438,7 @@ public final class PipeStore: @unchecked Sendable {
                 : []
 
             return ProjectSnapshot(
+                projects: projects,
                 projectId: projRow?.id,
                 pipes: streams,
                 detail: detail,
@@ -1561,7 +1465,7 @@ public final class PipeStore: @unchecked Sendable {
         return body
     }
 
-    private func readProjectActivities(_ db: SQLiteConnection) throws -> [String: ProjectActivity] {
+    private func readProjectActivities(_ db: SQLiteConnection, projects: [Project]) throws -> [String: ProjectActivity] {
         var streamCounts: [String: Int] = [:]
         for (pid, count) in try db.query("SELECT project_id, COUNT(*) FROM streams GROUP BY project_id", map: { ($0.string(0), $0.int(1)) }) {
             streamCounts[pid] = count
@@ -1593,11 +1497,11 @@ public final class PipeStore: @unchecked Sendable {
         }
         for (pid, agg) in tRows { taskCounts[pid] = agg }
 
-        let projects = try db.query("SELECT id, hop_key FROM projects", map: { ($0.string(0), $0.string(1)) })
         var result: [String: ProjectActivity] = [:]
-        for (pid, hopKey) in projects {
+        for project in projects {
+            let pid = project.id
             let t = taskCounts[pid] ?? TaskAgg()
-            result[hopKey] = ProjectActivity(
+            result[project.key] = ProjectActivity(
                 projectId: pid,
                 pipes: streamCounts[pid] ?? 0,
                 waitingReview: t.waitingReview, blocked: t.blocked, running: t.running,
@@ -1626,7 +1530,7 @@ public final class PipeStore: @unchecked Sendable {
         }
     }
 
-    private func readStreams(_ db: SQLiteConnection, project: ProjectRow, now: Date) throws -> [ProjectPipe] {
+    private func readStreams(_ db: SQLiteConnection, project: Project, now: Date) throws -> [ProjectPipe] {
         struct MemberAgg {
             var active = 0
             var waiting = 0
@@ -1670,7 +1574,7 @@ public final class PipeStore: @unchecked Sendable {
             let id = row.string(0)
             let agg = byStream[id]
             return ProjectPipe(
-                id: id, name: row.string(1), project: project.hopKey, projectId: project.id,
+                id: id, name: row.string(1), project: project.key, projectId: project.id,
                 drafts: row.int(2), queued: row.int(3), running: row.int(4),
                 waitingReview: row.int(5), review: row.int(6), blocked: row.int(7), done: row.int(8),
                 attachedAt: agg?.latestAttached, waiting: agg?.latestWaiting != nil,
@@ -1706,7 +1610,7 @@ public final class PipeStore: @unchecked Sendable {
     private func readProjectTaskDetail(
         _ db: SQLiteConnection,
         projectKey: String,
-        projectRow: ProjectRow?,
+        projectRow: Project?,
         selection: BoardSelection
     ) throws -> ProjectTaskDetail {
         guard let projectRow else {
@@ -1771,7 +1675,7 @@ public final class PipeStore: @unchecked Sendable {
                 id: row.string(0), seq: row.int(1), title: row.string(2), status: row.string(3),
                 attempt: row.int(4), createdAt: AIBoardTime.parseISO8601(row.text(5)), createdBy: row.text(6),
                 agentId: row.text(7), agent: row.text(8), reportCount: row.int(9),
-                pipeId: row.text(10), pipeName: row.text(11), project: projectRow.hopKey, projectId: projectRow.id
+                pipeId: row.text(10), pipeName: row.text(11), project: projectRow.key, projectId: projectRow.id
             )
         }
         let visible = Array(tasks.prefix(selection.taskLimit))
@@ -1779,7 +1683,7 @@ public final class PipeStore: @unchecked Sendable {
             try readTaskContent(db, taskID: task.id, reportLimit: selection.reportLimit)
         }
         return ProjectTaskDetail(
-            project: projectRow.hopKey, projectId: projectRow.id, filter: selection.filter, search: selection.search,
+            project: projectRow.key, projectId: projectRow.id, filter: selection.filter, search: selection.search,
             tasks: visible, hasMoreTasks: tasks.count > visible.count,
             unassignedCount: counts.0, reviewCount: counts.1, queuedCount: counts.2,
             activeCount: counts.3, draftsCount: counts.4, doneCount: counts.5,
@@ -1790,7 +1694,7 @@ public final class PipeStore: @unchecked Sendable {
     private func readStreamDetail(
         _ db: SQLiteConnection,
         stream: ProjectPipe,
-        project: ProjectRow,
+        project: Project,
         selection: BoardSelection,
         now: Date
     ) throws -> PipeDetail {
@@ -1832,7 +1736,7 @@ public final class PipeStore: @unchecked Sendable {
                 id: row.string(0), seq: row.int(1), title: row.string(2), status: row.string(3),
                 attempt: row.int(4), createdAt: AIBoardTime.parseISO8601(row.text(5)), createdBy: row.text(6),
                 agentId: row.text(7), agent: row.text(8), reportCount: row.int(9),
-                pipeId: stream.id, pipeName: stream.name, project: project.hopKey, projectId: project.id
+                pipeId: stream.id, pipeName: stream.name, project: project.key, projectId: project.id
             )
         }
         let visible = Array(tasks.prefix(selection.taskLimit))
@@ -1961,29 +1865,15 @@ public final class PipeStore: @unchecked Sendable {
 
     // MARK: - Checkout Verification Helpers
 
-    private func verifyCheckout(projectKey: String, checkout: URL?, hopBinary: URL) throws -> (checkout: URL, checkoutID: [Int], gitRoot: String?) {
-        let hopProjects = Self.projectsFromHop(hopBinary: hopBinary).projects
-        let projectPath = hopProjects.first(where: { $0.hopKey == projectKey })?.path
-        guard let projectPath, !projectPath.isEmpty else {
-            throw BoardError(message: "the worker project checkout is unavailable in Hop")
-        }
-        let expectedURL = URL(fileURLWithPath: projectPath).resolvingSymlinksInPath().standardizedFileURL
+    private func verifyCheckout(_ checkout: URL?) throws -> (checkout: URL, checkoutID: [Int], gitRoot: String?) {
         let candidateURL = (checkout ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).resolvingSymlinksInPath().standardizedFileURL
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: candidateURL.path, isDirectory: &isDir), isDir.boolValue else {
             throw BoardError(message: "worker checkout directory does not exist: \(candidateURL.path)")
         }
-        let expectedGit = Self.gitPath(in: expectedURL, option: "--git-common-dir")
-        let candidateGit = Self.gitPath(in: candidateURL, option: "--git-common-dir")
-        let matchesPath = Self.isRelative(candidateURL, to: expectedURL)
-        let matchesWorktree = expectedGit != nil && candidateGit == expectedGit
-        guard matchesPath || matchesWorktree else {
-            throw BoardError(message: "run worker bind from the Hop project checkout at \(expectedURL.path)")
-        }
-        let boundRoot = matchesPath ? expectedURL : (Self.gitPath(in: candidateURL, option: "--show-toplevel") ?? candidateURL)
-        let identity = try FileIdentity.of(path: boundRoot.path).jsonArray
-        let gitTop = Self.gitPath(in: boundRoot, option: "--show-toplevel")?.path
-        return (boundRoot, identity, gitTop)
+        let identity = try FileIdentity.of(path: candidateURL.path).jsonArray
+        let gitTop = Self.gitPath(in: candidateURL, option: "--show-toplevel")?.path
+        return (candidateURL, identity, gitTop)
     }
 
     public static func isRelative(_ child: URL, to parent: URL) -> Bool {
@@ -2020,7 +1910,6 @@ public final class PipeStore: @unchecked Sendable {
 
     public static func discoverDatabases(
         paths: AIBoardPaths = AIBoardPaths(),
-        projects: [Project],
         currentDB: String,
         savedCustom: [String]
     ) -> [DiscoveredDatabase] {
@@ -2046,13 +1935,6 @@ public final class PipeStore: @unchecked Sendable {
         for custom in savedCustom {
             let norm = AIBoardPaths.standardize(custom).path
             add(norm, label: URL(fileURLWithPath: norm).lastPathComponent, source: "Custom", requireExists: true)
-        }
-        for project in projects where project.available {
-            guard let projPath = project.path else { continue }
-            for rel in [".ai-board/board.db", "board.db"] {
-                let candidate = URL(fileURLWithPath: projPath).appending(path: rel).path
-                add(candidate, label: "\(project.name)/\(rel)", source: "Project", requireExists: true)
-            }
         }
 
         return candidates.map { item in

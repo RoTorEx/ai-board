@@ -68,15 +68,6 @@ public struct AIBoardPaths: Sendable, Equatable {
             .appending(path: ".local/state/ai-board", directoryHint: .isDirectory).standardizedFileURL
     }
 
-    public static var defaultHopBinary: URL {
-        if let envHop = ProcessInfo.processInfo.environment["AI_BOARD_HOP"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines), !envHop.isEmpty {
-            return standardize(envHop)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: ".toolbelt/hop/bin/hop").standardizedFileURL
-    }
-
     public static func standardize(_ rawPath: String) -> URL {
         URL(fileURLWithPath: (rawPath as NSString).expandingTildeInPath).standardizedFileURL
     }

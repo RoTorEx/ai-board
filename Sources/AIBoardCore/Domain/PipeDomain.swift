@@ -150,34 +150,14 @@ public enum TaskStatus: String, CaseIterable, Codable, Sendable {
 // MARK: - Projects & Environment Entities
 
 public struct Project: Codable, Identifiable, Equatable, Sendable {
-    /// Hop project key (e.g. `personal/tracker`), used to match Hop catalog entries.
     public let id: String
-    /// Persistent UUIDv7 primary key from `projects.id` once registered in `board.db`.
-    public let uuid: String?
+    public let key: String
     public let name: String
     public let scope: String
-    public let path: String?
-    public let available: Bool
 
-    public init(id: String, uuid: String? = nil, name: String, scope: String, path: String?, available: Bool) {
-        self.id = id
-        self.uuid = uuid
-        self.name = name
-        self.scope = scope
-        self.path = path
-        self.available = available
-    }
-
-    public var hopKey: String { id }
-}
-
-public struct ProjectCatalog: Codable, Equatable, Sendable {
-    public let projects: [Project]
-    public let hopError: String?
-
-    public init(projects: [Project], hopError: String?) {
-        self.projects = projects
-        self.hopError = hopError
+    public var json: [String: String] {
+        // Preserve the original output field for existing CLI consumers.
+        ["id": id, "key": key, "hop_key": key, "name": name, "scope": scope]
     }
 }
 
@@ -751,6 +731,7 @@ public struct ProjectTaskDetail: Equatable, Sendable {
 }
 
 public struct ProjectSnapshot: Equatable, Sendable {
+    public let projects: [Project]
     public let projectId: String?
     public let pipes: [ProjectPipe]
     public let detail: PipeDetail?
@@ -761,10 +742,11 @@ public struct ProjectSnapshot: Equatable, Sendable {
     public let attention: [AttentionItem]
 
     public init(
-        projectId: String? = nil, pipes: [ProjectPipe], detail: PipeDetail?, projectTasks: ProjectTaskDetail? = nil,
+        projects: [Project] = [], projectId: String? = nil, pipes: [ProjectPipe], detail: PipeDetail?, projectTasks: ProjectTaskDetail? = nil,
         projectOrchestrators: [PipeOrchestrator], projectMembers: [PipeMember] = [],
         activity: [String: ProjectActivity], attention: [AttentionItem]
     ) {
+        self.projects = projects
         self.projectId = projectId
         self.pipes = pipes
         self.detail = detail

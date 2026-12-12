@@ -89,7 +89,7 @@ Set `INSTALL_DIR="$HOME/Applications"` to install for your user account instead.
 
 The app reads and writes directly through `AIBoardCore` in-process (zero Python or subprocess writes) and syncs instantly with CLI and MCP mutations via `DistributedNotificationCenter`.
 
-The app opens on the **Projects** menu showing every active Hop project, along with a compact global summary and **Needs Attention** list (`Blocked` and `Waiting for Review`). Click a project to open **Project Tasks** (with Inbox & all streams) and its **Streams** sidebar, and use **`‹ Projects`** (`⌘[`) to return. Press `⌘P` or click the sidebar `+` to open any Hop project (which automatically assigns it a persistent UUIDv7). Use **Copy Project ID** in the toolbar or **Copy Stream ID** in any stream header — or grab the adjacent **Drag & Drop handle** to drag the pure UUIDv7 directly into any agent chat or terminal.
+**Projects** lists every project saved in the selected database, including empty projects. Click `+` or **New Project**, type a name and press Return. The project opens immediately. Add tasks to its inbox before creating any streams. Use `⌘P` to search or create projects and `⌘[` to return to the overview. Use **Copy Project ID** in the toolbar or **Copy Stream ID** in any stream header — or grab the adjacent **Drag & Drop handle** to drag the pure UUIDv7 directly into any agent chat or terminal.
 
 Each project and stream displays connected **Orchestrators** (project-wide or stream-scoped) and named **Workers**. The **Orchestrators & Workers** panel shows each orchestrator's scope and task count, each worker's live telemetry badge (`Running: ...`, `Thinking`, `Waiting`, `Idle`), a collapsible **Live Feed** of sanitized worker thoughts and tool milestones ordered newest-first, and a clickable tree of each worker's assigned `#seq` tasks, with **Detach** controls for both roles.
 
@@ -97,15 +97,17 @@ Each project and stream displays connected **Orchestrators** (project-wide or st
 
 **Waiting for work** means a CLI process has registered a bounded wait. A queued task with **Needs a nudge** can be collected the next time the agent checks its stream. **Task claimed** describes the recorded claim. A worker can explicitly recover its running task after a restart. After checking the effects of the prior attempt, an orchestrator can requeue it. A delayed report or retry for an older attempt cannot change the new one.
 
-The desktop app and bundled CLI store projects, streams, tasks, reports, and live telemetry in `~/.ai-board/board.db` (overridable via `AI_BOARD_HOME`, `AI_BOARD_DB`, `--board-db`, or `--db`). The app scans `~/.ai-board`, Hop project workspaces (`.ai-board/board.db`, `board.db`), and custom paths so you can switch databases from the sidebar footer or **Settings**. **Settings** also includes one-click **Link CLI** (`~/.local/bin/ai-board -> /Applications/AI Board.app/Contents/MacOS/ai-board`) and **Import ~/.toolbelt DBs** for legacy tactical databases. For a test window, run `open -na "dist/AI Board.app" --args --db /absolute/path/to/test-board.db`. Every session in the workflow needs write access to that database and its SQLite sidecars.
+The desktop app and bundled CLI store projects, streams, tasks, reports, and live telemetry in `~/.ai-board/board.db` (overridable via `AI_BOARD_HOME`, `AI_BOARD_DB`, `--board-db`, or `--db`). The app lists the default database, the active database and saved custom paths so you can switch databases from the sidebar footer or **Settings**. **Settings** also includes one-click **Link CLI** (`~/.local/bin/ai-board -> /Applications/AI Board.app/Contents/MacOS/ai-board`) and **Import ~/.toolbelt DBs** for legacy tactical databases. For a test window, run `open -na "dist/AI Board.app" --args --db /absolute/path/to/test-board.db`. Every session in the workflow needs write access to that database and its SQLite sidecars.
 
-The database stores normalized UUIDv7 primary and foreign keys across `projects`, `streams`, `tasks`, `members`, `reports`, `worker_thoughts`, and `agent_bindings`. Project checkout locations come from Hop.
+The database stores normalized UUIDv7 primary and foreign keys across `projects`, `streams`, `tasks`, `members`, `reports`, `worker_thoughts`, and `agent_bindings`. Projects need only a name. Existing database records keep their UUIDs and keys. Entries that only existed in the external catalog are excluded. Open a separate database through Settings if needed.
 
 ## Agent CLI
 
 For setup, direct session assignment, and terminal examples, see the [pipe quick start](docs/agent-pipes-quickstart.md).
 
 The bundled native CLI (`ai-board`, symlinked at `~/.local/bin/ai-board -> /Applications/AI Board.app/Contents/MacOS/ai-board`) includes `ai-board agent` and a built-in zero-dependency stdio MCP server (`ai-board mcp`). An agent can use it with or without the desktop window open. Check with `ai-board --help`.
+
+Create and list projects from the terminal with `ai-board stream create-project "Research"` and `ai-board stream projects`. The latter returns the same projects as `ai-board agent projects`. Use the returned `id` to target the project. Existing `stream ensure-project KEY` scripts remain idempotent. The legacy JSON field `hop_key` is an alias for `key`. The external catalog flag, error, availability and checkout path fields have been removed.
 
 ### Built-in MCP server (`ai-board mcp`)
 
@@ -116,10 +118,10 @@ Register `/Users/<you>/.local/bin/ai-board` with args `["mcp"]` in any MCP clien
 - `board_worker` — `action`: `status | thoughts` (live BUSY/IDLE/UNKNOWN verdict and incremental sanitized thought feed; strictly no raw tool stdout)
 - `board_tactical` — `action`: `overview | add | set | done | archive` (tactical `tactical.db`)
 
-The window's **Attach Agent** prompt carries its exact CLI, database, Hop project and worker invitation. Submit it once from the agent's intended project checkout. The agent keeps the returned AI Board `session` handle for later turns. The optional external `--session-id` identifies the terminal session on the board. When omitted, the board uses the initial binding handle. To reconnect, use the saved handle or bind with the same vendor and session ID.
+Bind to a project or stream already in the selected database. Start a worker in its intended working directory or pass `--checkout PATH`. The session records the directory and its filesystem identity. Check the initial directory yourself because the project has no stored path. The agent keeps the returned AI Board `session` handle for later turns. The optional external `--session-id` identifies the terminal session on the board. When omitted, the board uses the initial binding handle. To reconnect, use the saved handle or bind with the same vendor and session ID.
 
 ```sh
-ai-board agent bind --pipe P-... --role worker --vendor Codex --session-name "Tracker checks"
+ai-board agent bind --target "$STREAM_UUID" --role worker --vendor Codex --session-name "Tracker checks"
 ai-board agent status A-...
 ai-board agent take A-... --wait 60
 ai-board agent report A-... 42.1 progress --text 'Verified the candidate build.'
@@ -128,12 +130,12 @@ ai-board agent report A-... 42.1 done --for-review --file evidence.md
 
 Replace `A-...` with the returned session and `42.1` with the actual receipt from `take` or `resume`. `status` checks without taking work. `take` defaults to an immediate check, or waits up to 300 seconds when requested. A wait can receive the next task during an active turn. After an idle result, ask the agent to check its track again to start another turn. Use `resume` to recover an in-flight attempt explicitly. A done report with `--for-review` moves the task to **Waiting for Review**.
 
-An orchestrator can use **Copy Orchestrator Prompt** or bind by Hop project key. Use the same key on a repeated request for the same intended assignment. Use a fresh key for a new assignment, including one with identical text.
+An orchestrator can bind by project or stream UUID. Use the same request key on a repeated request for the same intended assignment. Use a fresh key for a new assignment, including one with identical text.
 
 ```sh
 ai-board agent projects
-ai-board agent bind --pipe P-... --role orchestrator --vendor Opus --session-name "Tracker planning"
-ai-board agent bind --project personal/example --vendor Opus --session-name "Tracker planning"
+ai-board agent bind --target "$STREAM_UUID" --role orchestrator --vendor Opus --session-name "Tracker planning"
+ai-board agent bind --target "$PROJECT_UUID" --vendor Opus --session-name "Tracker planning"
 ai-board agent status A-...
 ai-board agent assign A-... "Build verification" "Check the candidate" --request build-42 --file brief.md
 ai-board agent tasks A-... "Build verification"
