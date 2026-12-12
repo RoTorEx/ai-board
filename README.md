@@ -1,8 +1,30 @@
 # AI Board
 
-Open today's decisions, then a project, then one item and its evidence. AI Board is a native Swift 6 macOS desktop app (`AI Board.app`, macOS 13+) with a bundled zero-dependency CLI (`ai-board`), built-in stdio MCP server (`ai-board mcp`), and local SQLite WAL storage under `~/.ai-board/`.
+AI Board is a local macOS app for coordinating work across coding agents.
+Group tasks into project streams, see which session needs attention and
+review completed work. The native app, command line and [MCP server](#built-in-mcp-server-ai-board-mcp)
+share local SQLite storage.
 
-Use the board without flags. Select an exported `.txt` in Finder and press Space for Quick Look. In a terminal, run `ai-board` for today's view, `ai-board <project>` for a project, or `ai-board add "thought"` to capture an idea. Ask an agent for updates in your own words.
+## Try a temporary board
+
+With macOS 13+, Git and a Swift 6 toolchain, build the CLI and capture one
+idea in a separate directory.
+
+```sh
+git clone https://github.com/RoTorEx/ai-board.git
+cd ai-board
+swift build --product ai-board
+(
+  board="$(mktemp -d)" || exit 1
+  export AI_BOARD_HOME="$board"
+  id=$(.build/debug/ai-board add "Review the onboarding demo") || exit 1
+  .build/debug/ai-board show "$id"
+)
+```
+
+The last command shows the new item. The subshell keeps the temporary
+board separate from your usual one. [Install the app](#installation) for the
+desktop window, or see [Agent CLI](#agent-cli) for project handoffs.
 
 **Agents** carry out those requests with `add`, `set`, `done`, `archive` and `export`. Supply the structured flags yourself, including `--actor`, `--evidence`, `--next`, `--ref` and `--brief-path`. Give the user the updated item or Quick Look file.
 
@@ -229,3 +251,7 @@ In the current CLI, `pipe enqueue --draft`, `pipe edit-draft PIPE TASK TITLE` an
 [Agent workflow study and model matrix](docs/agent-workflow-benchmark.md)
 
 [Agent handoff format benchmark and Markdown template](docs/benchmarks/agent-handoff-2026-12-08/report.md)
+
+## License
+
+[MIT](LICENSE)
