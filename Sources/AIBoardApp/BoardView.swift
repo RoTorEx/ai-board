@@ -165,27 +165,36 @@ struct BoardView: View {
             }
             .help("Copy \(entityTitle) (\(uuid))")
 
-            Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 24, height: 22)
-                .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary))
-                .contentShape(RoundedRectangle(cornerRadius: 5))
-                .help("Drag \(entityTitle) (\(uuid)) directly into any agent chat or terminal")
-                .accessibilityLabel("Drag \(entityTitle)")
-                .draggable(uuid) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "doc.on.doc")
-                        Text("\(entityTitle): \(String(uuid.prefix(13)))…")
-                            .font(.caption.monospaced())
+            VStack(spacing: 2) {
+                ForEach(0..<3) { _ in
+                    HStack(spacing: 3) {
+                        Circle().frame(width: 3, height: 3)
+                        Circle().frame(width: 3, height: 3)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.regularMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(.quaternary))
                 }
+            }
+            .foregroundStyle(.secondary)
+            .frame(width: 24, height: 22)
+            .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary))
+            .contentShape(Rectangle())
+            .draggable(uuid) {
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.on.doc")
+                    Text("\(entityTitle): \(String(uuid.prefix(13)))…")
+                        .font(.caption.monospaced())
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(.quaternary))
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isImage)
+            .accessibilityLabel(Text("Drag \(entityTitle)"))
+            .help("Drag \(entityTitle) (\(uuid)) directly into any agent chat or terminal")
         }
+        .accessibilityElement(children: .contain)
     }
 
     // MARK: - Sidebar
